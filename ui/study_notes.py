@@ -7,7 +7,6 @@ import streamlit as st
 
 def temp_banner() -> bool:
     """Global toggle for temporary study comments. Returns True if notes should show."""
-    st.sidebar.markdown("---")
     st.sidebar.subheader("TEMP Study Mode")
     show = st.sidebar.toggle(
         "Show study comments (remove later)",
@@ -17,6 +16,7 @@ def temp_banner() -> bool:
     )
     if show:
         st.sidebar.caption("These yellow notes are temporary learning aids.")
+    st.sidebar.markdown("---")
     return show
 
 
@@ -50,7 +50,9 @@ This project is an <b>escape room</b> with 5 rooms.<br><br>
 • Faster escape = higher reward (step penalty).<br>
 • Use the sidebar to change hyperparameters.<br>
 • Train / Solve → look at graphs → replay the episode.<br><br>
-Go room by room. Start with Room 1.
+Go room by room from the <b>Home</b> page buttons.
+Only the selected room's hyperparameters appear in the sidebar.
+Use <b>Back to Home</b> in the sidebar to return.
 """
 
 ROOM1_INTRO = """
@@ -78,8 +80,8 @@ ROOM1_AFTER = """
 <b>DP Convergence graph:</b> mean state value while the algorithm iterates.
 When it flattens, the solution stabilized.<br><br>
 <b>Heatmap + arrows:</b> color = how good a cell is (V). Arrow = best action (policy).<br><br>
-<b>Replay:</b> path the agent actually took using the solved policy
-(start → key → exit if successful).
+<b>Stage replay:</b> pick a DP iteration (early → final) to see what the policy
+looked like at that stage — same idea as episode replay in Rooms 2–5.
 """
 
 ROOM2_INTRO = """

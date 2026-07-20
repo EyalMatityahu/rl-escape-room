@@ -12,9 +12,11 @@ from algorithms.tabular_rl import QLearningAgent, SARSAAgent, TabularConfig
 def test_room1_dp_produces_policy():
     env = create_room1()
     transitions = env.build_transition_model()
-    policy, values, _ = policy_iteration(transitions)
+    policy, values, history, snapshots = policy_iteration(transitions)
     assert policy.shape[0] == env.dp_state_count()
     assert values.shape[0] == env.dp_state_count()
+    assert len(history) >= 1
+    assert len(snapshots) >= 1
 
 
 def test_room2_step_returns_valid_state():

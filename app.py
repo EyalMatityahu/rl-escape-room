@@ -35,7 +35,37 @@ st.set_page_config(page_title="RL Escape Room", page_icon="🚪", layout="wide")
 st.title("RL Escape Room")
 st.caption("Final project for Reinforcement Learning — navigate five rooms with different algorithms.")
 
-# TEMP STUDY: sidebar toggle — turn OFF later for a clean demo
+ROOM_PAGES = {
+    "room1": "Room 1 — DP",
+    "room2": "Room 2 — SARSA",
+    "room3": "Room 3 — Q-Learning",
+    "room4": "Room 4 — Continuous FA",
+    "room5": "Room 5 — Obstacles",
+    "compare": "Compare",
+}
+
+if "page" not in st.session_state:
+    st.session_state.page = "home"
+
+
+def go_home() -> None:
+    st.session_state.page = "home"
+
+
+def go_to(page_id: str) -> None:
+    st.session_state.page = page_id
+
+
+# Sidebar: back home + study mode + (room params rendered later per page)
+st.sidebar.title("RL Escape Room")
+if st.session_state.page != "home":
+    st.sidebar.button("← Back to Home", on_click=go_home, use_container_width=True, key="nav_home")
+    st.sidebar.caption(f"Now in: **{ROOM_PAGES.get(st.session_state.page, st.session_state.page)}**")
+else:
+    st.sidebar.caption("Pick a room from the Home page.")
+st.sidebar.markdown("---")
+
+# TEMP STUDY: turn OFF later for a clean demo
 show_notes = notes.temp_banner()
 
 if "room1_result" not in st.session_state:
@@ -63,28 +93,47 @@ def load_saved(room: str) -> dict | None:
     return None
 
 
-tab_home, tab1, tab2, tab3, tab4, tab5, tab_compare = st.tabs(
-    ["Home", "Room 1", "Room 2", "Room 3", "Room 4", "Room 5", "Compare"]
-)
+page = st.session_state.page
 
-with tab_home:
+# --- Home ---
+if page == "home":
     st.markdown(
         """
         Welcome to the **RL Escape Room** project.
 
-        - **Room 1:** Dynamic Programming on a known 10x10 grid with slippery tiles and a key.
-        - **Room 2:** SARSA in an unknown slippery maze with traps.
-        - **Room 3:** Q-Learning with teleports and a patrol enemy.
-        - **Room 4:** Continuous state `(x, y, vx, vy)` with tile-coded linear function approximation.
-        - **Room 5:** Continuous obstacle avoidance with limited vision and random-room evaluation.
+        Choose a room below. Each room uses a different RL algorithm.
+        Hyperparameters for that room appear in the **left sidebar**.
         """
     )
     if show_notes:
         notes.note("How to use this app", notes.HOME_NOTES)
-        notes.step(1, "Open a room tab", "Start with Room 1. Always look at the colored map first.")
+        notes.step(1, "Pick a room on this Home page", "Start with Room 1. Only that room's params appear in the sidebar.")
         notes.step(2, "Read the yellow TEMP STUDY boxes", "They explain what the algorithm does — remove later.")
         notes.step(3, "Solve / Train", "Use the sidebar hyperparameters, then press the main button.")
         notes.step(4, "Read graphs + replay", "Check if reward/success improves, then watch the path.")
+
+    st.markdown("### Choose a room")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.button("Room 1 — Dynamic Programming", use_container_width=True, on_click=go_to, args=("room1",), key="home_r1")
+        st.caption("Known model · slippery tiles · key")
+    with c2:
+        st.button("Room 2 — SARSA", use_container_width=True, on_click=go_to, args=("room2",), key="home_r2")
+        st.caption("Unknown model · traps")
+    with c3:
+        st.button("Room 3 — Q-Learning", use_container_width=True, on_click=go_to, args=("room3",), key="home_r3")
+        st.caption("Teleports · enemy patrol")
+
+    c4, c5, c6 = st.columns(3)
+    with c4:
+        st.button("Room 4 — Continuous FA", use_container_width=True, on_click=go_to, args=("room4",), key="home_r4")
+        st.caption("(x, y, vx, vy) · tile coding")
+    with c5:
+        st.button("Room 5 — Obstacles", use_container_width=True, on_click=go_to, args=("room5",), key="home_r5")
+        st.caption("Dynamic obstacles · vision")
+    with c6:
+        st.button("Compare SARSA vs Q-Learning", use_container_width=True, on_click=go_to, args=("compare",), key="home_cmp")
+        st.caption("Side-by-side learning curves")
 
     progress = {
         "Room 1": st.session_state.room1_result is not None or load_saved("room1_solution") is not None,
@@ -93,18 +142,24 @@ with tab_home:
         "Room 4": st.session_state.room4_result is not None or load_saved("room4_training") is not None,
         "Room 5": st.session_state.room5_result is not None or load_saved("room5_training") is not None,
     }
-    st.write("Progress")
+    st.markdown("### Progress")
     st.progress(sum(progress.values()) / len(progress))
     for room, done in progress.items():
         st.write(f"- {room}: {'Done' if done else 'Not trained yet'}")
 
-with tab1:
+# --- Room 1 ---
+elif page == "room1":
     st.subheader("Room 1 — Dynamic Programming")
     if show_notes:
         notes.note("Room 1 — what is going on?", notes.ROOM1_INTRO)
 
     params = room1_sidebar(key_prefix="room1")
     env = create_room1()
+    # Preview map uses current sidebar dynamics (slippery / rewards applied on Solve too)
+    env.config.slippery_prob = params["slippery_prob"]
+    env.config.goal_bonus = params["goal_bonus"]
+    env.config.step_penalty = params["step_penalty"]
+    env.config.max_steps = params["max_steps"]
 
     st.markdown("### 1) Look at the room map first")
     if show_notes:
@@ -113,22 +168,19 @@ with tab1:
 
     st.markdown("### 2) Solve with Dynamic Programming")
     if show_notes:
-        notes.step(2, "Choose method + gamma in sidebar", "Policy Iteration vs Value Iteration. Then click Solve.")
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        if st.button("Solve Room 1", type="primary", key="room1_solve"):
-            with st.spinner("Running dynamic programming..."):
-                st.session_state.room1_result = solve_room1(env, **params)
-            st.success("Room 1 solved.")
-    with col2:
-        saved = load_saved("room1_solution")
-        if saved:
-            st.session_state.room1_result = saved
-            st.caption("Loaded previous solution from assets/ if available.")
+        notes.step(
+            2,
+            "Set ALL sidebar params, then Solve",
+            "Method, gamma, theta, max iterations, slippery odds, rewards — then click Solve.",
+        )
+    if st.button("Solve Room 1", type="primary", key="room1_solve"):
+        with st.spinner("Running dynamic programming..."):
+            st.session_state.room1_result = solve_room1(env, **params)
+        st.success("Room 1 solved.")
 
     result = st.session_state.room1_result
     if result:
-        st.markdown("### 3) Read the results")
+        st.markdown("### 3) Final results (always shown)")
         if show_notes:
             notes.note("How to read Room 1 results", notes.ROOM1_AFTER)
         policy = np.array(result["policy"], dtype=int)
@@ -137,22 +189,79 @@ with tab1:
         render_policy_heatmap(env, values, policy)
         rollout = result["rollout"]
         st.write(
-            f"Greedy rollout reward: **{rollout['total_reward']:.2f}** | "
+            f"Final greedy rollout reward: **{rollout['total_reward']:.2f}** | "
             f"steps: **{rollout['steps']}** | success: **{rollout['success']}**"
         )
-        st.markdown("### 4) Replay the solved path")
-        if show_notes:
-            notes.step(4, "Replay", "Red path on the colored map. Did it pick the key then exit?")
-        render_grid_replay(env, rollout["trajectory"], "Greedy Policy Replay on Room 1 map")
+        render_grid_replay(
+            env,
+            [tuple(p) for p in rollout["trajectory"]],
+            "Final policy replay (after DP finished)",
+        )
+
+        st.markdown("### 4) Optional: explore all DP iterations")
+        stages = result.get("stage_snapshots", [])
+        st.caption(
+            f"DP saved **{len(stages)}** iteration(s). "
+            "Turn on Explore to inspect heatmap/arrows at each iteration."
+        )
+        explore = st.checkbox(
+            "Explore all DP iterations",
+            value=False,
+            key="room1_explore_stages",
+            help="Shows every saved iteration so you can see how the policy evolved.",
+        )
+        if explore:
+            if not stages:
+                st.warning("No stage snapshots found. Press Solve Room 1 again to regenerate.")
+            else:
+                if show_notes:
+                    notes.step(
+                        4,
+                        "Explore mode",
+                        "Pick any iteration. Compare heatmap/arrows to the final result above.",
+                    )
+                labels = [s.get("label", f"Iteration {s['iteration']}") for s in stages]
+                choice = st.selectbox(
+                    "DP iteration to inspect",
+                    labels,
+                    index=len(labels) - 1,
+                    key="room1_stage_replay",
+                )
+                selected = next(
+                    s for s in stages if s.get("label", f"Iteration {s['iteration']}") == choice
+                )
+                stage_policy = np.array(selected["policy"], dtype=int)
+                stage_values = np.array(selected["values"], dtype=float)
+
+                stage_rollout = env.apply_policy(stage_policy, seed=42)
+                st.write(
+                    f"Iteration **{selected['iteration']}** — "
+                    f"reward **{stage_rollout['total_reward']:.2f}** | "
+                    f"steps **{stage_rollout['steps']}** | "
+                    f"success **{stage_rollout['success']}**"
+                )
+                hist_point = next(
+                    (h for h in result["history"] if h["iteration"] == selected["iteration"]),
+                    None,
+                )
+                if hist_point:
+                    st.caption(f"Mean state value at this iteration: {hist_point['value_mean']:.4f}")
+
+                render_policy_heatmap(env, stage_values, stage_policy)
     else:
         st.info("Press **Solve Room 1** to compute the optimal policy.")
 
-with tab2:
+# --- Room 2 ---
+elif page == "room2":
     st.subheader("Room 2 — SARSA")
     if show_notes:
         notes.note("Room 2 — what is going on?", notes.ROOM2_INTRO)
 
-    config, episodes = tabular_sidebar(default_alpha=0.12, key_prefix="room2")
+    config, episodes = tabular_sidebar(
+        default_alpha=0.12,
+        key_prefix="room2",
+        title="Room 2 — SARSA (Tabular RL)",
+    )
     env = create_room2()
 
     st.markdown("### 1) Look at the room map first")
@@ -181,18 +290,24 @@ with tab2:
         st.markdown("### 4) Replay an episode")
         replays = result.get("replay_episodes", [])
         if replays:
-            choice = st.selectbox("Replay episode", [r["episode"] for r in replays], key="room2_replay")
-            selected = next(r for r in replays if r["episode"] == choice)
-            render_grid_replay(env, [tuple(p) for p in selected["trajectory"]], f"SARSA Episode {choice}")
+            labels = [r.get("label", f"Episode {r['episode']}") for r in replays]
+            choice = st.selectbox("Replay episode (early / mid / late stages)", labels, key="room2_replay")
+            selected = next(r for r in replays if r.get("label", f"Episode {r['episode']}") == choice)
+            render_grid_replay(env, [tuple(p) for p in selected["trajectory"]], f"SARSA — {choice}")
     else:
         st.info("Press **Train SARSA** to start learning.")
 
-with tab3:
+# --- Room 3 ---
+elif page == "room3":
     st.subheader("Room 3 — Q-Learning")
     if show_notes:
         notes.note("Room 3 — what is going on?", notes.ROOM3_INTRO)
 
-    config, episodes = tabular_sidebar(default_alpha=0.15, key_prefix="room3")
+    config, episodes = tabular_sidebar(
+        default_alpha=0.15,
+        key_prefix="room3",
+        title="Room 3 — Q-Learning (Tabular RL)",
+    )
     env = create_room3()
 
     st.markdown("### 1) Look at the room map first")
@@ -221,18 +336,23 @@ with tab3:
         st.markdown("### 4) Replay an episode")
         replays = result.get("replay_episodes", [])
         if replays:
-            choice = st.selectbox("Replay episode", [r["episode"] for r in replays], key="room3_replay")
-            selected = next(r for r in replays if r["episode"] == choice)
-            render_grid_replay(env, [tuple(p) for p in selected["trajectory"]], f"Q-Learning Episode {choice}")
+            labels = [r.get("label", f"Episode {r['episode']}") for r in replays]
+            choice = st.selectbox("Replay episode (early / mid / late stages)", labels, key="room3_replay")
+            selected = next(r for r in replays if r.get("label", f"Episode {r['episode']}") == choice)
+            render_grid_replay(env, [tuple(p) for p in selected["trajectory"]], f"Q-Learning — {choice}")
     else:
         st.info("Press **Train Q-Learning** to start learning.")
 
-with tab4:
+# --- Room 4 ---
+elif page == "room4":
     st.subheader("Room 4 — Continuous FA Q-Learning")
     if show_notes:
         notes.note("Room 4 — what is going on?", notes.ROOM4_INTRO)
 
-    config, episodes = fa_sidebar(key_prefix="room4")
+    config, episodes = fa_sidebar(
+        key_prefix="room4",
+        title="Room 4 — Function Approximation",
+    )
     env = create_room4()
 
     st.markdown("### 1) Look at the continuous room")
@@ -261,16 +381,18 @@ with tab4:
         st.markdown("### 4) Replay trajectory")
         replays = result.get("replay_episodes", [])
         if replays:
-            choice = st.selectbox("Replay episode", [r["episode"] for r in replays], key="room4_replay")
-            selected = next(r for r in replays if r["episode"] == choice)
+            labels = [r.get("label", f"Episode {r['episode']}") for r in replays]
+            choice = st.selectbox("Replay episode (early / mid / late stages)", labels, key="room4_replay")
+            selected = next(r for r in replays if r.get("label", f"Episode {r['episode']}") == choice)
             render_continuous_replay(
                 [tuple(p) for p in selected["trajectory"]],
-                title=f"Room 4 Episode {choice}",
+                title=f"Room 4 — {choice}",
             )
     else:
         st.info("Press **Train Room 4** to start learning.")
 
-with tab5:
+# --- Room 5 ---
+elif page == "room5":
     st.subheader("Room 5 — Obstacles and Vision")
     if show_notes:
         notes.note("Room 5 — what is going on?", notes.ROOM5_INTRO)
@@ -305,8 +427,9 @@ with tab5:
         st.markdown("### 4) Replay + random-room test")
         replays = result.get("replay_episodes", [])
         if replays:
-            choice = st.selectbox("Replay episode", [r["episode"] for r in replays], key="room5_replay")
-            selected = next(r for r in replays if r["episode"] == choice)
+            labels = [r.get("label", f"Episode {r['episode']}") for r in replays]
+            choice = st.selectbox("Replay episode (early / mid / late stages)", labels, key="room5_replay")
+            selected = next(r for r in replays if r.get("label", f"Episode {r['episode']}") == choice)
             env.reset(seed=selected["episode"])
             render_obstacle_replay(env, [tuple(p) for p in selected["trajectory"]])
 
@@ -319,8 +442,10 @@ with tab5:
     else:
         st.info("Press **Train Room 5** to start learning.")
 
-with tab_compare:
+# --- Compare ---
+elif page == "compare":
     st.subheader("SARSA vs Q-Learning")
+    st.sidebar.info("Compare has no training hyperparameters. Train Rooms 2 and 3 first.")
     if show_notes:
         notes.note("Compare tab", notes.COMPARE_NOTES)
     room2 = st.session_state.room2_result or load_saved("room2_training")

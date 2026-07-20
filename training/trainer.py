@@ -30,20 +30,58 @@ def load_json(path: Path) -> dict:
         return json.load(f)
 
 
-def solve_room1(env: GridEnv, method: str = "policy_iteration", gamma: float = 0.99) -> dict:
+def solve_room1(
+    env: GridEnv,
+    method: str = "policy_iteration",
+    gamma: float = 0.95,
+    theta: float = 1e-4,
+    max_iterations: int = 1000,
+    slippery_prob: float | None = None,
+    goal_bonus: float | None = None,
+    step_penalty: float | None = None,
+    max_steps: int | None = None,
+) -> dict:
+    # Apply sidebar environment hyperparameters before building the known model
+    if slippery_prob is not None:
+        env.config.slippery_prob = slippery_prob
+    if goal_bonus is not None:
+        env.config.goal_bonus = goal_bonus
+    if step_penalty is not None:
+        env.config.step_penalty = step_penalty
+    if max_steps is not None:
+        env.config.max_steps = max_steps
+
     transitions = env.build_transition_model()
     if method == "value_iteration":
-        policy, values, history = value_iteration(transitions, gamma=gamma)
+        policy, values, history, stage_snapshots = value_iteration(
+            transitions, gamma=gamma, theta=theta, max_iterations=max_iterations
+        )
     else:
-        policy, values, history = policy_iteration(transitions, gamma=gamma)
-    rollout = env.apply_policy(policy, seed=42)
+        policy, values, history, stage_snapshots = policy_iteration(
+            transitions, gamma=gamma, theta=theta, max_iterations=max_iterations
+        )
+
+    # Stage snapshots store policy/values for every iteration.
+    # Rollouts are computed on demand in Explore mode (can be many VI iterations).
+    final_rollout = env.apply_policy(policy, seed=42)
+    final_rollout = {
+        **final_rollout,
+        "trajectory": [list(p) for p in final_rollout["trajectory"]],
+    }
+
     payload = {
         "policy": policy.tolist(),
         "values": values.tolist(),
         "history": history,
-        "rollout": rollout,
+        "stage_snapshots": stage_snapshots,
+        "rollout": final_rollout,
         "method": method,
         "gamma": gamma,
+        "theta": theta,
+        "max_iterations": max_iterations,
+        "slippery_prob": env.config.slippery_prob,
+        "goal_bonus": env.config.goal_bonus,
+        "step_penalty": env.config.step_penalty,
     }
     save_json(ASSETS_DIR / "room1_solution.json", payload)
     return payload
@@ -97,8 +135,16 @@ def train_tabular(
         agent.decay_epsilon()
         metrics.record(total_reward, env.steps, result.info.get("success", False), agent.epsilon)
         if episode % max(1, episodes // 5) == 0 or episode == episodes - 1:
+            stage = "early" if episode < episodes * 0.34 else ("mid" if episode < episodes * 0.67 else "late")
             replay_episodes.append(
-                {"episode": episode, "trajectory": trajectory, "reward": total_reward, "steps": env.steps}
+                {
+                    "episode": episode,
+                    "stage": stage,
+                    "label": f"Episode {episode} ({stage})",
+                    "trajectory": trajectory,
+                    "reward": total_reward,
+                    "steps": env.steps,
+                }
             )
         if progress_callback:
             progress_callback(episode + 1, metrics)
@@ -147,8 +193,16 @@ def train_function_approx(
         agent.decay_epsilon()
         metrics.record(total_reward, env.steps, result.info.get("success", False), agent.epsilon)
         if episode % max(1, episodes // 5) == 0 or episode == episodes - 1:
+            stage = "early" if episode < episodes * 0.34 else ("mid" if episode < episodes * 0.67 else "late")
             replay_episodes.append(
-                {"episode": episode, "trajectory": trajectory, "reward": total_reward, "steps": env.steps}
+                {
+                    "episode": episode,
+                    "stage": stage,
+                    "label": f"Episode {episode} ({stage})",
+                    "trajectory": trajectory,
+                    "reward": total_reward,
+                    "steps": env.steps,
+                }
             )
         if progress_callback:
             progress_callback(episode + 1, metrics)
