@@ -1,2 +1,17 @@
 [server]
 headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
+[theme]
+base = "dark"
+primaryColor = "#2a9aa5"
+backgroundColor = "#0b1218"
+secondaryBackgroundColor = "#12202b"
+textColor = "#e8eef2"
+font = "sans serif"

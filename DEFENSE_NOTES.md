@@ -2,19 +2,20 @@
 
 ## 2-minute demo flow
 
-1. Show Home tab progress bar.
-2. Room 1: click Solve, show value/policy heatmap and greedy replay.
-3. Room 2: show SARSA learning curves and one replay episode.
-4. Room 3: show Q-Learning curves and mention teleports/enemy.
-5. Room 4: show continuous trajectory replay.
-6. Room 5: train/evaluate random room and explain vision-limited observation.
+1. Home: brand + enter Room 1.
+2. Room 1: Randomize map if you want, Solve, show convergence + heatmap + path.
+3. Room 2: SARSA curves + replay.
+4. Room 3: Q-Learning + teleports/enemy.
+5. Room 4: continuous trajectory.
+6. Room 5: vision + random-room eval.
 
 ## Algorithm talking points
 
 ### Dynamic Programming
 - We know the full model `P(s'|s,a)` including slippery transitions.
+- Value Iteration (default): synchronous Bellman optimality backup — each iteration
+  updates every state from the *previous* V only, so value spreads one ring from the goal.
 - Policy iteration alternates policy evaluation and improvement.
-- Value iteration directly updates `V(s)` with the Bellman optimality backup.
 
 ### SARSA
 - Update: `Q(s,a) <- Q(s,a) + alpha * (r + gamma * Q(s',a') - Q(s,a))`

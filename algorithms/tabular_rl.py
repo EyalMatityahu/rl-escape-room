@@ -23,16 +23,25 @@ class _BaseTabularAgent:
         self.epsilon = self.config.epsilon_start
         self.rng = np.random.default_rng()
 
-    def select_action(self, state: int, greedy: bool = False) -> int:
+    def select_action(self, state: int, greedy: bool = False, env=None) -> int:
         if not greedy and self.rng.random() < self.epsilon:
             return int(self.rng.integers(self.n_actions))
+        if env is not None:
+            pos = env.pos_from_observation(state)
+            return env.best_action_avoiding_noop(pos, self.q_table[state])
         return int(np.argmax(self.q_table[state]))
 
     def decay_epsilon(self) -> None:
         self.epsilon = max(self.config.epsilon_end, self.epsilon * self.config.epsilon_decay)
 
-    def greedy_policy(self) -> np.ndarray:
-        return np.argmax(self.q_table, axis=1)
+    def greedy_policy(self, env=None) -> np.ndarray:
+        if env is None:
+            return np.argmax(self.q_table, axis=1)
+        policy = np.zeros(self.n_states, dtype=int)
+        for s in range(self.n_states):
+            pos = env.pos_from_observation(s)
+            policy[s] = env.best_action_avoiding_noop(pos, self.q_table[s])
+        return policy
 
 
 class SARSAAgent(_BaseTabularAgent):

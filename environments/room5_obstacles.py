@@ -40,11 +40,15 @@ class ObstacleEnv(ContinuousEnv):
     def _sample_obstacles(self) -> list[Obstacle]:
         count = int(self.rng.integers(self.obstacle_config.min_obstacles, self.obstacle_config.max_obstacles + 1))
         obstacles: list[Obstacle] = []
+        xmin, xmax, ymin, ymax = self.obstacle_config.goal_zone
         for _ in range(count):
             for _attempt in range(50):
                 x = float(self.rng.uniform(1.0, self.obstacle_config.room_size - 1.0))
                 y = float(self.rng.uniform(1.0, self.obstacle_config.room_size - 1.0))
+                # Keep clear of start and goal zone
                 if abs(x - self.x) < 1.0 and abs(y - self.y) < 1.0:
+                    continue
+                if xmin - 0.5 <= x <= xmax + 0.5 and ymin - 0.5 <= y <= ymax + 0.5:
                     continue
                 obstacles.append(Obstacle(x=x, y=y, width=self.obstacle_config.obstacle_width))
                 break

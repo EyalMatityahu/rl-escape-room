@@ -33,15 +33,18 @@ class GridConfig:
     step_penalty: float = 0.1
     goal_bonus: float = 10.0
     trap_penalty: float = 10.0
+    enemy_penalty: float = 12.0
     max_steps: int = 200
     require_key: bool = False
     slippery_prob: float = 0.7
     enemy_path: list[tuple[int, int]] | None = None
     enemy_period: int = 4
+    # If True: enemy takes 1 random adjacent step after every agent move.
+    enemy_random_walk: bool = False
 
 
 class GridEnv(BaseEnv):
-  """10x10 grid escape room with optional slippery cells, traps, keys, teleports, and patrol enemy."""
+  """10x10 grid escape room with optional slippery cells, traps, keys, teleports, and enemy."""
 
   def __init__(self, config: GridConfig):
       self.config = config
@@ -81,11 +84,83 @@ class GridEnv(BaseEnv):
       self.has_key = not config.require_key
       self.steps = 0
       self.enemy_index = 0
+      self.enemy_cell: tuple[int, int] | None = None
       self.rng = np.random.default_rng()
+      if self.has_enemy:
+          self._spawn_enemy()
 
   @property
   def action_size(self) -> int:
       return 4
+
+  @property
+  def has_enemy(self) -> bool:
+      return bool(self.config.enemy_random_walk) or bool(self.config.enemy_path)
+
+  @property
+  def n_enemy_phases(self) -> int:
+      """Enemy factor in the tabular state (patrol index or enemy-cell index)."""
+      if not self.has_enemy:
+          return 1
+      if self.config.enemy_random_walk:
+          return self.n_states
+      return len(self.config.enemy_path or [0])
+
+  @property
+  def observation_size(self) -> int:
+      """Tabular RL state count: position, or (position, enemy) when an enemy exists."""
+      return self.n_states * self.n_enemy_phases
+
+  def _enemy_phase(self) -> int:
+      if not self.has_enemy:
+          return 0
+      if self.config.enemy_random_walk:
+          if self.enemy_cell is None:
+              return 0
+          return self.state_to_idx[self.enemy_cell]
+      return (self.enemy_index // self.config.enemy_period) % len(self.config.enemy_path)
+
+  def encode_observation(self, pos: tuple[int, int] | None = None, enemy_phase: int | None = None) -> int:
+      pos = pos if pos is not None else self.agent_pos
+      pos_idx = self.state_to_idx[pos]
+      if not self.has_enemy:
+          return pos_idx
+      phase = self._enemy_phase() if enemy_phase is None else enemy_phase
+      return pos_idx * self.n_enemy_phases + phase
+
+  def _spawn_enemy(self) -> None:
+      """Place enemy on a random open cell (not on the agent)."""
+      if not self.has_enemy:
+          self.enemy_cell = None
+          return
+      if self.config.enemy_random_walk:
+          choices = [p for p in self.valid_states if p != self.agent_pos]
+          if not choices:
+              choices = list(self.valid_states)
+          self.enemy_cell = choices[int(self.rng.integers(len(choices)))]
+          return
+      # Legacy fixed patrol: start at first path cell
+      self.enemy_cell = self.config.enemy_path[0] if self.config.enemy_path else None
+
+  def _enemy_open_neighbors(self, pos: tuple[int, int]) -> list[tuple[int, int]]:
+      out = []
+      for dr, dc in ACTION_DELTAS:
+          nr, nc = pos[0] + dr, pos[1] + dc
+          if not (0 <= nr < self.n_rows and 0 <= nc < self.n_cols):
+              continue
+          if self.grid[nr, nc] == CellType.WALL:
+              continue
+          out.append((nr, nc))
+      return out
+
+  def _move_enemy_random(self) -> None:
+      """One random adjacent step (stay put only if fully blocked)."""
+      if self.enemy_cell is None:
+          return
+      options = self._enemy_open_neighbors(self.enemy_cell)
+      if not options:
+          return
+      self.enemy_cell = options[int(self.rng.integers(len(options)))]
 
   def _find_cell(self, cell_type: CellType) -> tuple[int, int] | None:
       positions = np.argwhere(self.grid == cell_type)
@@ -110,19 +185,70 @@ class GridEnv(BaseEnv):
       self.has_key = not self.config.require_key
       self.steps = 0
       self.enemy_index = 0
-      return self.state_to_idx[self.agent_pos]
+      if self.has_enemy:
+          self._spawn_enemy()
+      return self.encode_observation()
+
+  def randomize_start(self) -> int:
+      """Exploring starts: random non-terminal floor cell (not wall / goal / trap)."""
+      choices = [
+          pos
+          for pos in self.valid_states
+          if self.grid[pos]
+          not in (CellType.WALL, CellType.GOAL, CellType.TRAP)
+      ]
+      if not choices:
+          choices = [self.start_pos]
+      self.agent_pos = choices[int(self.rng.integers(len(choices)))]
+      self.has_key = not self.config.require_key or self.agent_pos == self.key_pos
+      self.steps = 0
+      self.enemy_index = 0
+      if self.has_enemy:
+          self._spawn_enemy()
+      return self.encode_observation()
+
+  def goal_potential(self, pos: tuple[int, int] | None = None) -> float:
+      """Potential Φ(s) for goal shaping: 0 on terminals, else −Manhattan to goal."""
+      pos = self.agent_pos if pos is None else pos
+      if pos == self.goal_pos:
+          return 0.0
+      if self.grid[pos] == CellType.TRAP:
+          return 0.0
+      if self._hit_enemy(pos):
+          return 0.0
+      gr, gc = self.goal_pos
+      return -float(abs(pos[0] - gr) + abs(pos[1] - gc))
+
+  def shaped_reward(
+      self,
+      raw_reward: float,
+      prev_pos: tuple[int, int],
+      next_pos: tuple[int, int],
+      gamma: float,
+  ) -> float:
+      """Potential-based shaping: r' = r + γ Φ(s') − Φ(s) (Ng et al.)."""
+      return raw_reward + gamma * self.goal_potential(next_pos) - self.goal_potential(prev_pos)
 
   def _enemy_pos(self) -> tuple[int, int] | None:
+      if not self.has_enemy:
+          return None
+      if self.config.enemy_random_walk:
+          return self.enemy_cell
       if not self.config.enemy_path:
           return None
-      idx = (self.enemy_index // self.config.enemy_period) % len(self.config.enemy_path)
-      return self.config.enemy_path[idx]
+      return self.config.enemy_path[self._enemy_phase()]
+
+  def _hit_enemy(self, pos: tuple[int, int]) -> bool:
+      enemy = self._enemy_pos()
+      return enemy is not None and pos == enemy
 
   def _cell_reward(self, pos: tuple[int, int], done: bool) -> float:
       cell = self.grid[pos]
       reward = -self.config.step_penalty
       if cell == CellType.TRAP:
           reward -= self.config.trap_penalty
+      if self._hit_enemy(pos):
+          reward -= self.config.enemy_penalty
       if done and pos == self.goal_pos:
           reward += self.config.goal_bonus
       return reward
@@ -132,9 +258,38 @@ class GridEnv(BaseEnv):
           return self.has_key or not self.config.require_key
       if self.grid[pos] == CellType.TRAP:
           return True
-      if self.config.enemy_path and pos == self._enemy_pos():
+      if self._hit_enemy(pos):
           return True
       return False
+
+  def pos_from_observation(self, observation: int) -> tuple[int, int]:
+      """Map tabular observation index back to a grid cell."""
+      if self.has_enemy:
+          pos_idx = int(observation) // self.n_enemy_phases
+      else:
+          pos_idx = int(observation)
+      return self.valid_states[pos_idx]
+
+  def action_is_noop(self, pos: tuple[int, int], action: int) -> bool:
+      """True if the action hits a wall/edge and leaves the agent in place."""
+      return self._resolve_move(pos, int(action)) == pos
+
+  def best_action_avoiding_noop(self, pos: tuple[int, int], q_values: np.ndarray) -> int:
+      """Greedy action that prefers real moves over edge/wall bumps.
+
+      With no outer border, UP on the top row (etc.) is a no-op and can trap a
+      greedy policy forever. Prefer the best-Q action among moves that change
+      position; only fall back to a no-op if every action is blocked.
+      """
+      q = np.asarray(q_values, dtype=float).reshape(-1)
+      moving = [a for a in range(len(q)) if not self.action_is_noop(pos, a)]
+      pool = moving if moving else list(range(len(q)))
+      best = max(float(q[a]) for a in pool)
+      # Stable: lowest action index among ties
+      for a in pool:
+          if float(q[a]) >= best - 1e-12:
+              return int(a)
+      return int(pool[0])
 
   def _resolve_move(self, pos: tuple[int, int], action: int) -> tuple[int, int]:
       dr, dc = ACTION_DELTAS[action]
@@ -170,8 +325,15 @@ class GridEnv(BaseEnv):
       reward = self._cell_reward(new_pos, done)
       self.agent_pos = new_pos
 
-      if self.config.enemy_path:
-          self.enemy_index += 1
+      if self.has_enemy:
+          if self.config.enemy_random_walk:
+              self._move_enemy_random()
+          else:
+              self.enemy_index += 1
+          # Also terminate if the enemy moves onto the agent
+          if not done and self._hit_enemy(self.agent_pos):
+              done = True
+              reward -= self.config.enemy_penalty
 
       truncated = self.steps >= self.config.max_steps
       if truncated and not done:
@@ -179,15 +341,17 @@ class GridEnv(BaseEnv):
           reward -= 1.0
 
       return StepResult(
-          observation=self.state_to_idx[new_pos],
+          observation=self.encode_observation(self.agent_pos),
           reward=reward,
           done=done,
           info={
-              "pos": new_pos,
+              "pos": self.agent_pos,
               "steps": self.steps,
               "has_key": self.has_key,
               "enemy_pos": self._enemy_pos(),
-              "success": new_pos == self.goal_pos and (self.has_key or not self.config.require_key),
+              "enemy_phase": self._enemy_phase(),
+              "success": self.agent_pos == self.goal_pos
+              and (self.has_key or not self.config.require_key),
           },
       )
 
@@ -205,7 +369,12 @@ class GridEnv(BaseEnv):
       return state_idx // 2, bool(state_idx % 2)
 
   def build_transition_model(self) -> list[list[list[tuple[float, int, float, bool]]]]:
-      """Known-model transitions for dynamic programming."""
+      """Known-model transitions for dynamic programming.
+
+      Terminal states (goal with key, trap) are absorbing with reward 0 so V(terminal)=0,
+      matching the class Bellman convention: the goal bonus is on the transition *into*
+      the terminal, not as V(goal).
+      """
       n_dp_states = self.dp_state_count()
       model: list[list[list[tuple[float, int, float, bool]]]] = [
           [[] for _ in range(self.action_size)] for _ in range(n_dp_states)
@@ -214,6 +383,15 @@ class GridEnv(BaseEnv):
       for s_idx in range(n_dp_states):
           pos_idx, has_key = self.decode_dp_state(s_idx)
           pos = self.valid_states[pos_idx]
+
+          # Absorbing terminals — V(s) = 0 (class convention)
+          is_goal_terminal = pos == self.goal_pos and (has_key or not self.config.require_key)
+          is_trap_terminal = self.grid[pos] == CellType.TRAP
+          if is_goal_terminal or is_trap_terminal:
+              for action in range(self.action_size):
+                  model[s_idx][action] = [(1.0, s_idx, 0.0, True)]
+              continue
+
           for action in range(self.action_size):
               outcomes: dict[tuple[int, bool], tuple[float, float]] = {}
               cell = self.grid[pos]
@@ -252,27 +430,48 @@ class GridEnv(BaseEnv):
               ]
       return model
 
-  def apply_policy(self, policy: np.ndarray, seed: int | None = None, max_steps: int | None = None) -> dict:
+  def apply_policy(
+      self,
+      policy: np.ndarray,
+      seed: int | None = None,
+      max_steps: int | None = None,
+      q_table: np.ndarray | None = None,
+  ) -> dict:
       state = self.reset(seed=seed)
       trajectory = [self.agent_pos]
+      enemy_trajectory: list[tuple[int, int] | None] = [self._enemy_pos()]
+      rewards: list[float] = []
       total_reward = 0.0
       limit = max_steps or self.config.max_steps
       done = False
       last_info = {"success": False}
+      q = None if q_table is None else np.asarray(q_table, dtype=float)
       while not done and self.steps < limit:
           if self.config.require_key and policy.shape[0] == self.dp_state_count():
               dp_state = self.encode_dp_state(state, self.has_key)
               action = int(policy[dp_state])
           else:
               action = int(policy[state])
+              # Escape edge/wall sticky actions when Q is available
+              if q is not None and self.action_is_noop(self.agent_pos, action):
+                  action = self.best_action_avoiding_noop(self.agent_pos, q[state])
+              elif self.action_is_noop(self.agent_pos, action):
+                  for a in range(self.action_size):
+                      if not self.action_is_noop(self.agent_pos, a):
+                          action = a
+                          break
           result = self.step(action)
           state = result.observation
+          rewards.append(float(result.reward))
           total_reward += result.reward
           trajectory.append(self.agent_pos)
+          enemy_trajectory.append(self._enemy_pos())
           done = result.done
           last_info = result.info
       return {
           "trajectory": trajectory,
+          "enemy_trajectory": enemy_trajectory,
+          "rewards": rewards,
           "total_reward": total_reward,
           "steps": self.steps,
           "success": last_info.get("success", False),

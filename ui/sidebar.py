@@ -11,390 +11,400 @@ def _key(prefix: str, name: str) -> str:
 
 
 def room1_sidebar(key_prefix: str = "room1") -> dict:
+    """Room 1 sidebar — Dynamic Programming (known model), assignment Room 1."""
     st.sidebar.subheader("Room 1 — Dynamic Programming")
-    st.sidebar.caption("Hover the **?** next to each control for a short explanation.")
 
-    with st.sidebar.expander("Quick guide (Room 1 params)", expanded=False):
-        st.markdown(
-            """
-**DP Method** — How we solve the known model (Policy vs Value Iteration).
-
-**Gamma** — How much future reward matters (closer to 1 = longer-term).
-
-**Tolerance (theta)** — When to stop: left = stricter/more iterations, right = stop earlier.
-
-**Max Iterations** — Hard cap on DP loops (safety limit).
-
-**Intended move prob** — On ice: chance to go the chosen way (rest slips sideways).
-
-**Goal reward** — Bonus for exiting with the key.
-
-**Step penalty** — Cost per move (higher = stronger push to escape fast).
-
-**Replay max steps** — Only for evaluation rollouts after Solve, not for DP math.
-            """
-        )
-
-    method = st.sidebar.selectbox(
-        "DP Method",
-        ["policy_iteration", "value_iteration"],
-        key=_key(key_prefix, "method"),
+    st.sidebar.markdown("### Dynamics")
+    slip_probability = st.sidebar.slider(
+        "Slip probability",
+        0.0,
+        0.5,
+        0.20,
+        0.05,
+        key=_key(key_prefix, "slip"),
         help=(
-            "Which Dynamic Programming algorithm to run on the known transition model. "
-            "Policy Iteration: evaluate a policy, then improve it, repeat until stable. "
-            "Value Iteration: update state values with max over actions until they converge, "
-            "then read off a greedy policy. Both aim for an optimal policy."
+            "On slippery (S) cells: chance to slip sideways. "
+            "Intended move = 1 − slip (rest split left/right)."
         ),
     )
     gamma = st.sidebar.slider(
-        "Gamma",
-        0.80,
-        0.999,
+        "Discount γ",
+        0.50,
+        1.0,
         0.95,
-        0.001,
+        0.01,
         key=_key(key_prefix, "gamma"),
-        help=(
-            "Discount factor γ: how much future rewards matter vs immediate ones. "
-            "Near 1.0 → long-term planning (willing to take many step penalties to reach the exit). "
-            "Near 0.80 → more short-sighted. Affects the value of every state and the arrows you see."
-        ),
+        help="How much future reward matters. Closer to 1 = longer-term planning.",
     )
-    theta = st.sidebar.select_slider(
-        "Tolerance (theta)",
-        options=[1e-8, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2],
-        value=1e-4,
-        key=_key(key_prefix, "theta"),
-        format_func=lambda x: f"{x:g}",
+
+    st.sidebar.markdown("### Algorithm")
+    method = st.sidebar.selectbox(
+        "DP method",
+        ["value_iteration", "policy_iteration"],
+        format_func=lambda m: "Value Iteration" if m == "value_iteration" else "Policy Iteration",
+        key=_key(key_prefix, "method"),
         help=(
-            "Convergence threshold for DP. Left (smaller, e.g. 1e-8) = stricter: keep iterating "
-            "until values barely change → more iterations, more precise. "
-            "Right (larger, e.g. 0.01) = stop earlier. "
-            "A policy may already escape (success=True) before theta is fully met."
+            "Assignment: Dynamic Programming with a known model. "
+            "Value Iteration (default): one synchronous Bellman backup per iteration "
+            "(class style — value spreads one ring from the goal each step). "
+            "Policy Iteration: evaluate → improve until stable."
         ),
     )
     max_iterations = st.sidebar.slider(
-        "Max Iterations",
+        "Max iterations",
         50,
         2000,
         1000,
         50,
         key=_key(key_prefix, "max_iterations"),
-        help=(
-            "Hard upper limit on DP iterations. If the algorithm has not yet reached theta, "
-            "it stops here anyway. Raise this if you use a very small theta and still hit the cap."
-        ),
+        help="Hard cap on DP outer loops.",
     )
 
-    st.sidebar.markdown("**Environment rewards / dynamics**")
-    intended_move_probability = st.sidebar.slider(
-        "Intended move prob (slippery)",
-        0.50,
-        1.0,
-        0.80,
-        0.05,
-        key=_key(key_prefix, "intended"),
-        help=(
-            "On a slippery (S) cell: probability of moving in the chosen direction. "
-            "The remaining probability is split equally between the two perpendicular slips "
-            "(e.g. 0.80 → 10% left + 10% right). "
-            "1.0 = no slip. Lower = harder / more random. Normal floor cells always move with 100%."
-        ),
-    )
-    goal_reward = st.sidebar.slider(
+    st.sidebar.markdown("### Rewards")
+    goal_reward = st.sidebar.number_input(
         "Goal reward",
-        10,
-        100,
-        100,
-        5,
+        min_value=1.0,
+        max_value=200.0,
+        value=100.0,
+        step=5.0,
         key=_key(key_prefix, "goal_reward"),
-        help=(
-            "Bonus added when the agent reaches the exit (G) with the key. "
-            "Higher → exiting is more valuable → DP pushes harder toward the goal. "
-            "Shows up in the total reward when success=True in replay."
-        ),
-    )
-    step_penalty = st.sidebar.slider(
-        "Step penalty (positive number, applied as negative)",
-        0.1,
-        5.0,
-        1.0,
-        0.1,
-        key=_key(key_prefix, "step_penalty"),
-        help=(
-            "Cost subtracted on every step (you set a positive number; the env applies it as negative). "
-            "Higher penalty → stronger incentive to escape in fewer steps (assignment: faster = higher return). "
-            "Example: goal 100 and 15 steps with penalty 1 ≈ reward around 85."
-        ),
+        help="Bonus when exiting with the key.",
     )
 
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("Replay / Evaluation")
-    st.sidebar.caption("Used only when rolling out / replaying a policy — not for DP learning.")
-    max_steps = st.sidebar.slider(
-        "Replay max steps",
-        50,
-        300,
-        150,
-        10,
+    max_steps = st.sidebar.number_input(
+        "Max steps",
+        min_value=50,
+        max_value=300,
+        value=150,
+        step=10,
         key=_key(key_prefix, "max_steps"),
-        help=(
-            "Maximum steps allowed in a single replay episode after Solve / in Explore. "
-            "Does NOT change how DP computes the policy. "
-            "If the agent has not exited by this limit → success=False and steps equals this value."
-        ),
+        help="Max steps for policy rollouts.",
     )
 
+    intended = 1.0 - float(slip_probability)
     return {
         "method": method,
         "gamma": float(gamma),
-        "theta": float(theta),
+        "theta": 1e-4,
         "max_iterations": int(max_iterations),
-        "slippery_prob": float(intended_move_probability),
+        "slippery_prob": intended,
         "goal_bonus": float(goal_reward),
-        "step_penalty": float(step_penalty),
+        "step_penalty": 0.0,
         "max_steps": int(max_steps),
     }
 
 
 def tabular_sidebar(
     default_alpha: float = 0.1,
+    default_episodes: int = 800,
+    default_slip: float = 0.35,
+    default_step_reward: float = -0.15,
+    default_goal_reward: float = 15.0,
+    default_trap_penalty: float = 10.0,
     key_prefix: str = "tabular",
-    title: str = "Tabular RL Settings",
-) -> tuple[TabularConfig, int]:
+    title: str = "Tabular RL",
+    default_enemy_penalty: float | None = None,
+    default_gamma: float = 0.99,
+    default_epsilon_end: float = 0.05,
+    default_epsilon_decay: float = 0.995,
+    default_potential_shaping: bool = False,
+    default_exploring_starts: bool = False,
+    show_benny_training_options: bool = False,
+) -> tuple[TabularConfig, int, dict]:
+    """SARSA / Q-Learning sidebar — Dynamics + Rewards + Algorithm + Play (Benny-style)."""
     st.sidebar.subheader(title)
-    st.sidebar.caption("Hover the **?** next to each control for a short explanation.")
 
-    with st.sidebar.expander("Quick guide (tabular params)", expanded=False):
-        st.markdown(
-            """
-**Episodes** — How many training games.
+    st.sidebar.markdown("### Dynamics")
+    slip_probability = st.sidebar.slider(
+        "Slip probability",
+        0.0,
+        0.5,
+        default_slip,
+        0.05,
+        key=_key(key_prefix, "slip"),
+        help=(
+            "On slippery cells: chance to slip sideways. "
+            "Intended move = 1 − slip (split remaining 50/50 left/right)."
+        ),
+    )
+    gamma = st.sidebar.slider(
+        "Discount γ",
+        0.50,
+        1.0,
+        default_gamma,
+        0.01,
+        key=_key(key_prefix, "gamma"),
+        help="Weight of future rewards. Near 1 = long-term planning.",
+    )
 
-**Alpha** — Learning rate (how big each Q update is).
-
-**Gamma** — How much future reward matters.
-
-**Epsilon Start/End/Decay** — Exploration: start random, then gradually act greedier.
-            """
+    st.sidebar.markdown("### Rewards")
+    step_reward = st.sidebar.number_input(
+        "Step reward",
+        min_value=-5.0,
+        max_value=0.0,
+        value=float(default_step_reward),
+        step=0.05,
+        key=_key(key_prefix, "step_reward"),
+        help="Per-step reward (0 like Benny, or negative to prefer short paths).",
+    )
+    goal_reward = st.sidebar.number_input(
+        "Goal reward",
+        min_value=1.0,
+        max_value=100.0,
+        value=float(default_goal_reward),
+        step=1.0,
+        key=_key(key_prefix, "goal_reward"),
+        help="Bonus for reaching the exit.",
+    )
+    trap_penalty = st.sidebar.number_input(
+        "Trap penalty",
+        min_value=0.0,
+        max_value=50.0,
+        value=float(default_trap_penalty),
+        step=1.0,
+        key=_key(key_prefix, "trap_penalty"),
+        help="Extra cost when hitting a trap (applied as negative).",
+    )
+    enemy_penalty = None
+    if default_enemy_penalty is not None:
+        enemy_penalty = st.sidebar.number_input(
+            "Enemy penalty",
+            min_value=0.0,
+            max_value=50.0,
+            value=float(default_enemy_penalty),
+            step=1.0,
+            key=_key(key_prefix, "enemy_penalty"),
+            help="Cost when the patrol enemy catches the agent (ends the episode).",
+        )
+    potential_shaping = default_potential_shaping
+    if show_benny_training_options:
+        potential_shaping = st.sidebar.checkbox(
+            "Potential-based goal shaping",
+            value=default_potential_shaping,
+            key=_key(key_prefix, "potential_shaping"),
+            help=(
+                "Train with r' = r + γ Φ(s') − Φ(s), Φ = −Manhattan-to-goal "
+                "(0 on terminals). Same method as Benny's trainer."
+            ),
         )
 
+    st.sidebar.markdown("### Algorithm / Run Setup")
     episodes = st.sidebar.slider(
         "Episodes",
         100,
         3000,
-        800,
+        default_episodes,
         100,
         key=_key(key_prefix, "episodes"),
-        help=(
-            "Number of training episodes (full attempts from start until done). "
-            "More episodes → usually better learning, but slower. "
-            "Too few → agent may not learn to escape reliably."
-        ),
+        help="Number of training episodes.",
     )
     alpha = st.sidebar.slider(
-        "Alpha",
+        "Learning rate α",
         0.01,
         0.5,
         default_alpha,
         0.01,
         key=_key(key_prefix, "alpha"),
-        help=(
-            "Learning rate α: how strongly each new experience updates Q(s,a). "
-            "Too high → unstable / noisy learning. Too low → learns very slowly."
-        ),
-    )
-    gamma = st.sidebar.slider(
-        "Gamma",
-        0.80,
-        0.999,
-        0.99,
-        0.001,
-        key=_key(key_prefix, "gamma"),
-        help=(
-            "Discount factor γ: weight of future rewards. "
-            "Near 1 → long-term planning toward the exit. Lower → more short-term."
-        ),
+        help="How strongly each experience updates Q(s,a).",
     )
     epsilon_start = st.sidebar.slider(
-        "Epsilon Start",
+        "Epsilon start (ε)",
         0.1,
         1.0,
         1.0,
         0.05,
         key=_key(key_prefix, "epsilon_start"),
-        help=(
-            "Initial exploration rate: probability of taking a random action at the beginning. "
-            "1.0 = fully random at start (good for discovering the map)."
-        ),
+        help="Initial exploration rate (ε-greedy).",
     )
     epsilon_end = st.sidebar.slider(
-        "Epsilon End",
+        "Epsilon end",
         0.01,
         0.2,
-        0.05,
+        default_epsilon_end,
         0.01,
         key=_key(key_prefix, "epsilon_end"),
-        help=(
-            "Minimum exploration rate after decay. "
-            "Keeping a small epsilon helps avoid getting stuck in a bad policy forever."
-        ),
+        help="Minimum exploration after decay.",
     )
     epsilon_decay = st.sidebar.slider(
-        "Epsilon Decay",
+        "Epsilon decay",
         0.990,
         0.999,
-        0.995,
+        default_epsilon_decay,
         0.001,
         key=_key(key_prefix, "epsilon_decay"),
-        help=(
-            "Each episode: epsilon ← max(epsilon_end, epsilon × decay). "
-            "Closer to 1.0 → epsilon falls slowly (explore longer). "
-            "Smaller → switch to greedy behavior faster."
-        ),
+        help="Each episode: ε ← max(ε_end, ε × decay).",
     )
+    exploring_starts = default_exploring_starts
+    if show_benny_training_options:
+        exploring_starts = st.sidebar.checkbox(
+            "Exploring starts (randomize start)",
+            value=default_exploring_starts,
+            key=_key(key_prefix, "exploring_starts"),
+            help="Each episode starts from a random non-wall cell (Benny-style).",
+        )
+
+    st.sidebar.markdown("### Play / Analysis")
+    max_steps = st.sidebar.number_input(
+        "Play max steps",
+        min_value=50,
+        max_value=400,
+        value=200,
+        step=10,
+        key=_key(key_prefix, "max_steps"),
+        help="Episode / replay step limit.",
+    )
+    play_delay = st.sidebar.number_input(
+        "Delay per step (s)",
+        min_value=0.0,
+        max_value=1.0,
+        value=0.15,
+        step=0.05,
+        key=_key(key_prefix, "play_delay"),
+        help="Animation delay for step-by-step play.",
+    )
+
     config = TabularConfig(
-        alpha=alpha,
-        gamma=gamma,
-        epsilon_start=epsilon_start,
-        epsilon_end=epsilon_end,
-        epsilon_decay=epsilon_decay,
+        alpha=float(alpha),
+        gamma=float(gamma),
+        epsilon_start=float(epsilon_start),
+        epsilon_end=float(epsilon_end),
+        epsilon_decay=float(epsilon_decay),
     )
-    return config, episodes
+    env_params = {
+        "slippery_prob": 1.0 - float(slip_probability),
+        "step_penalty": abs(float(step_reward)),
+        "goal_bonus": float(goal_reward),
+        "trap_penalty": float(trap_penalty),
+        "max_steps": int(max_steps),
+        "play_delay": float(play_delay),
+        "potential_shaping": bool(potential_shaping),
+        "exploring_starts": bool(exploring_starts),
+    }
+    if enemy_penalty is not None:
+        env_params["enemy_penalty"] = float(enemy_penalty)
+    return config, int(episodes), env_params
 
 
 def fa_sidebar(
     key_prefix: str = "fa",
     title: str = "Function Approximation",
-) -> tuple[FAConfig, int]:
+    default_episodes: int = 200,
+    default_alpha: float = 0.1,
+    default_epsilon_decay: float = 0.98,
+) -> tuple[FAConfig, int, dict]:
     st.sidebar.subheader(title)
-    st.sidebar.caption("Hover the **?** next to each control for a short explanation.")
 
-    with st.sidebar.expander("Quick guide (FA params)", expanded=False):
-        st.markdown(
-            """
-**Episodes / Alpha / Gamma / Epsilon** — Same ideas as tabular RL.
+    st.sidebar.markdown("### Dynamics")
+    gamma = st.sidebar.slider(
+        "Discount γ",
+        0.50,
+        1.0,
+        0.95,
+        0.01,
+        key=_key(key_prefix, "gamma"),
+        help="Weight of future rewards.",
+    )
 
-**Tile Codings** — How many overlapping grids cover the continuous state.
-
-**Tile Width** — How coarse each tile is (smaller = finer, but needs more data).
-            """
-        )
-
+    st.sidebar.markdown("### Algorithm")
     episodes = st.sidebar.slider(
         "Episodes",
         100,
         2000,
-        500,
+        default_episodes,
         50,
         key=_key(key_prefix, "episodes"),
-        help=(
-            "Number of training episodes in the continuous room. "
-            "Continuous control often needs more experience than a small grid."
-        ),
     )
     alpha = st.sidebar.slider(
-        "Alpha",
+        "Learning rate α",
         0.01,
         0.2,
-        0.05,
+        default_alpha,
         0.01,
         key=_key(key_prefix, "alpha"),
-        help=(
-            "Learning rate for linear function approximation. "
-            "Usually kept smaller than tabular RL for stability."
-        ),
-    )
-    gamma = st.sidebar.slider(
-        "Gamma",
-        0.80,
-        0.999,
-        0.95,
-        0.01,
-        key=_key(key_prefix, "gamma"),
-        help=(
-            "Discount factor γ: how much future rewards matter. "
-            "Near 1 → long-term planning toward the goal zone."
-        ),
+        help="Tile-coding uses α / #tilings internally.",
     )
     epsilon_start = st.sidebar.slider(
-        "Epsilon Start",
+        "Epsilon start (ε)",
         0.1,
         1.0,
         1.0,
         0.05,
         key=_key(key_prefix, "epsilon_start"),
-        help="Initial probability of random actions (exploration) at the start of training.",
     )
     epsilon_end = st.sidebar.slider(
-        "Epsilon End",
+        "Epsilon end",
         0.01,
         0.2,
         0.05,
         0.01,
         key=_key(key_prefix, "epsilon_end"),
-        help="Minimum exploration rate after decay (keeps a little randomness).",
     )
     epsilon_decay = st.sidebar.slider(
-        "Epsilon Decay",
+        "Epsilon decay",
         0.990,
         0.999,
-        0.995,
+        default_epsilon_decay,
         0.001,
         key=_key(key_prefix, "epsilon_decay"),
-        help="Per-episode multiplier for epsilon. Closer to 1 → explore for longer.",
     )
     num_tilings = st.sidebar.slider(
-        "Tile Codings",
+        "Tile codings",
         4,
         16,
         8,
         1,
         key=_key(key_prefix, "num_tilings"),
-        help=(
-            "Number of overlapping tilings in tile coding. "
-            "More tilings → richer features / smoother approximation, but heavier computation."
-        ),
+        help="Number of overlapping tilings.",
     )
     tile_width = st.sidebar.slider(
-        "Tile Width",
+        "Tile width",
         0.5,
         2.0,
         1.0,
         0.1,
         key=_key(key_prefix, "tile_width"),
-        help=(
-            "Size of each tile in state space. "
-            "Smaller → finer resolution (can overfit / need more data). "
-            "Larger → coarser generalization."
-        ),
+        help="Coarser tiles = more generalization.",
     )
+
+    st.sidebar.markdown("### Play / Replay")
+    play_delay = st.sidebar.number_input(
+        "Delay per step (s)",
+        min_value=0.0,
+        max_value=1.0,
+        value=0.10,
+        step=0.05,
+        key=_key(key_prefix, "play_delay"),
+    )
+
     config = FAConfig(
-        alpha=alpha,
-        gamma=gamma,
-        epsilon_start=epsilon_start,
-        epsilon_end=epsilon_end,
-        epsilon_decay=epsilon_decay,
-        num_tilings=num_tilings,
-        tile_width=tile_width,
+        alpha=float(alpha),
+        gamma=float(gamma),
+        epsilon_start=float(epsilon_start),
+        epsilon_end=float(epsilon_end),
+        epsilon_decay=float(epsilon_decay),
+        num_tilings=int(num_tilings),
+        tile_width=float(tile_width),
     )
-    return config, episodes
+    return config, int(episodes), {"play_delay": float(play_delay)}
 
 
-def room5_sidebar(key_prefix: str = "room5") -> tuple[FAConfig, int, float]:
-    config, episodes = fa_sidebar(
+def room5_sidebar(key_prefix: str = "room5") -> tuple[FAConfig, int, float, dict]:
+    config, episodes, play = fa_sidebar(
         key_prefix=key_prefix,
-        title="Room 5 — Function Approximation + Vision",
+        title="Room 5 — FA + Vision",
+        default_episodes=300,
     )
+    st.sidebar.markdown("### Observation")
     vision_range = st.sidebar.slider(
-        "Vision Range (m)",
+        "Vision range (m)",
         1.0,
         5.0,
         3.0,
         0.5,
         key=_key(key_prefix, "vision_range"),
         help=(
-            "How far (meters, center-to-center) the agent can 'see' obstacles. "
-            "Only obstacles within this range enter the observation. "
-            "Smaller vision → harder partial observability; larger → easier avoidance."
+            "How far the agent can see obstacles (center-to-center). "
+            "Assignment: control observation beyond position/velocity."
         ),
     )
-    return config, episodes, vision_range
+    return config, episodes, float(vision_range), play
