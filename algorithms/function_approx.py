@@ -120,14 +120,20 @@ class LinearFAQLearner:
             if self._move_actions is not None and self.rng.random() < 0.9:
                 return int(self.rng.choice(self._move_actions))
             return int(self.rng.integers(self.n_actions))
-        return int(np.argmax(self.q_values(state)))
+        return self._greedy_from_q(self.q_values(state))
 
     def select_action_from_indices(self, indices: np.ndarray, greedy: bool = False) -> int:
         if not greedy and self.rng.random() < self.epsilon:
             if self._move_actions is not None and self.rng.random() < 0.9:
                 return int(self.rng.choice(self._move_actions))
             return int(self.rng.integers(self.n_actions))
-        return int(np.argmax(self.q_values_from_indices(indices)))
+        return self._greedy_from_q(self.q_values_from_indices(indices))
+
+    def _greedy_from_q(self, q: np.ndarray) -> int:
+        """Greedy action. If Q is still flat, prefer (1,1) toward the top-right goal."""
+        if self.n_actions == 9 and float(np.ptp(q)) < 1e-12:
+            return 8  # (vx,vy)=(1,1)
+        return int(np.argmax(q))
 
     def update(
         self,

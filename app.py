@@ -7,6 +7,7 @@ from environments.room1_frozen_path import (
     DEFAULT_LAYOUT,
     create_room1,
     generate_random_room1_layout,
+    strip_room1_keys,
 )
 from environments.room2_slippery_maze import (
     DEFAULT_LAYOUT as ROOM2_DEFAULT_LAYOUT,
@@ -34,6 +35,7 @@ from ui.replay import (
     as_enemy_trajectory,
     play_continuous_path,
     play_grid_path,
+    play_obstacle_path,
     render_continuous_map,
     render_continuous_replay,
     render_grid_replay,
@@ -62,7 +64,7 @@ ROOM_PAGES = {
     "room2": "Room 2 — SARSA",
     "room3": "Room 3 — Q-Learning",
     "room4": "Room 4 — Continuous FA",
-    "room5": "Room 5 — Obstacles",
+    "room5": "Room 5 — Obstacles & Vision",
 }
 
 if "page" not in st.session_state:
@@ -114,6 +116,11 @@ if "room1_result" not in st.session_state:
     st.session_state.room1_result = None
 if "room1_layout" not in st.session_state:
     st.session_state.room1_layout = list(DEFAULT_LAYOUT)
+# Drop leftover keys from older sessions (Room 1 no longer uses a key).
+_cleaned_room1 = strip_room1_keys(st.session_state.room1_layout)
+if _cleaned_room1 != list(st.session_state.room1_layout):
+    st.session_state.room1_layout = _cleaned_room1
+    st.session_state.room1_result = None
 if "room2_layout" not in st.session_state:
     st.session_state.room2_layout = list(ROOM2_DEFAULT_LAYOUT)
 if "room2_result" not in st.session_state:
@@ -126,6 +133,8 @@ if "room4_result" not in st.session_state:
     st.session_state.room4_result = None
 if "room5_result" not in st.session_state:
     st.session_state.room5_result = None
+if "room5_eval_result" not in st.session_state:
+    st.session_state.room5_eval_result = None
 
 
 def load_saved(room: str) -> dict | None:
@@ -193,11 +202,17 @@ elif page == "room1":
         policy = np.array(result["policy"], dtype=int)
         values = np.array(result["values"], dtype=float)
         conv_iter = int(result.get("iterations_run", len(result["history"])))
+        method = result.get("method", params["method"])
 
+        chart_title = (
+            "Policy Iteration Convergence"
+            if method == "policy_iteration"
+            else "Value Iteration Convergence"
+        )
         st.plotly_chart(
             plot_dp_history(
                 result["history"],
-                "DP Convergence",
+                chart_title,
                 converged_iteration=conv_iter,
             ),
             use_container_width=True,
@@ -209,29 +224,23 @@ elif page == "room1":
         render_policy_heatmap(env, values, policy)
 
         rollout = result["rollout"]
-        gamma = float(result.get("gamma", params["gamma"]))
-        render_rollout_summary(
-            env,
-            rollout,
-            heading="Final policy rollout",
-            gamma=gamma,
-            values=values,
-        )
+        render_rollout_summary(env, rollout, heading="Final policy rollout")
         render_grid_replay(env, [tuple(p) for p in rollout["trajectory"]], "Final path")
 
         stages = result.get("stage_snapshots", [])
+        # Show PE sweeps / VI steps as Iteration 1, 2, … (hide raw "policy update" rows).
+        if method == "policy_iteration":
+            stages = [s for s in stages if s.get("kind") == "evaluation_sweep"] or stages
         if stages:
             st.markdown("### Explore by iteration")
             explore = st.checkbox(
                 "Show iteration explorer",
                 value=False,
                 key="room1_explore",
-                help="Stay open while you change iterations — heatmap and path refresh for the selected policy.",
+                help="Browse V(s): Iteration X.Y = Policy Iteration X, evaluation sweep Y.",
             )
             if explore:
-                st.caption("Pick any DP iteration — heatmap and path update for that policy.")
-                labels = [s.get("label", f"Iteration {s['iteration']}") for s in stages]
-                # Persist selection in session_state so changing iteration only refreshes content
+                labels = [s.get("label", f"Iteration {s.get('iteration', '?')}") for s in stages]
                 if (
                     "room1_stage" not in st.session_state
                     or st.session_state.room1_stage not in labels
@@ -239,49 +248,19 @@ elif page == "room1":
                     st.session_state.room1_stage = labels[-1]
                 choice = st.selectbox("Iteration", labels, key="room1_stage")
                 selected = next(
-                    s for s in stages if s.get("label", f"Iteration {s['iteration']}") == choice
+                    s
+                    for s in stages
+                    if s.get("label", f"Iteration {s.get('iteration', '?')}") == choice
                 )
                 stage_policy = np.array(selected["policy"], dtype=int)
                 stage_values = np.array(selected["values"], dtype=float)
-                stage_rollout = env.apply_policy(stage_policy, seed=42)
-                traj = [tuple(p) for p in stage_rollout["trajectory"]]
-                moved = sum(1 for a, b in zip(traj, traj[1:]) if a != b)
-                n_valued = int(np.sum(stage_values > 1e-6))
-                start_idx = env.state_to_idx[env.start_pos]
-                v_start = float(
-                    stage_values[env.encode_dp_state(start_idx, False)]
-                    if env.config.require_key
-                    else stage_values[start_idx]
-                )
-                if stage_rollout.get("success"):
-                    st.caption(
-                        f"Iteration {selected['iteration']}: escaped in "
-                        f"{stage_rollout['steps']} steps. "
-                        f"V(start)={v_start:.1f} · {n_valued} states with V>0."
-                    )
-                elif moved == 0:
-                    st.caption(
-                        f"Iteration {selected['iteration']}: failed — "
-                        "policy keeps bumping a wall/edge (no movement)."
-                    )
-                else:
-                    st.caption(
-                        f"Iteration {selected['iteration']}: path from start still fails "
-                        f"({stage_rollout['steps']} steps). "
-                        f"V(start)={v_start:.1f} · {n_valued} states with V>0 — "
-                        "with synchronous Value Iteration the value wave spreads "
-                        "one ring from the goal/key each iteration."
-                    )
+                heatmap_title = selected.get("label", "V(s) + policy")
+
                 render_policy_heatmap(
                     env,
                     stage_values,
                     stage_policy,
-                    title=f"V(s) + policy @ iter {selected['iteration']}",
-                )
-                render_grid_replay(
-                    env,
-                    traj,
-                    f"Path @ iteration {selected['iteration']}",
+                    title=heatmap_title,
                 )
     else:
         st.info("Adjust the sidebar, then press **Solve DP**.")
@@ -643,123 +622,219 @@ elif page == "room3":
 
 # --- Room 4 ---
 elif page == "room4":
+    st.markdown('<div class="room-page-head"></div>', unsafe_allow_html=True)
     st.subheader("Room 4 — Continuous FA")
 
-    config, episodes, play = fa_sidebar(key_prefix="room4", title="Room 4 — FA")
+    config, episodes, play = fa_sidebar(key_prefix="room4", title="Room 4 — Continuous FA")
     play_delay = play.get("play_delay", 0.10)
     env = create_room4()
-    render_continuous_map(env, title="Room 4")
 
-    if st.button("Train FA", type="primary", key="room4_train"):
+    st.markdown("### Map")
+    render_continuous_map(env, title="Room 4 — Continuous room")
+
+    if st.button("Train Agent", type="primary", key="room4_train"):
         progress_bar = st.progress(0)
 
-        def callback(ep, metrics):
+        def callback(ep, _metrics):
             progress_bar.progress(min(ep / episodes, 1.0))
 
-        with st.spinner("Training..."):
-            st.session_state.room4_result = train_function_approx(env, episodes, config, callback)
+        with st.spinner("Training linear FA Q-Learning (tile coding)..."):
+            st.session_state.room4_result = train_function_approx(
+                env, episodes, config, callback
+            )
+            st.session_state.room4_played_stage = None
+            st.session_state.room4_played_greedy = False
         st.success("Done.")
 
     result = st.session_state.room4_result
     if result:
         metrics = TrainingMetrics.from_dict(result["metrics"])
+        st.markdown("### Learning graph")
         st.plotly_chart(plot_learning_curves(metrics, "Room 4"), use_container_width=True)
 
         stages = result.get("stage_rollouts") or [
             r for r in result.get("replay_episodes", []) if r.get("kind") == "greedy"
         ]
         if stages:
-            st.markdown("### Learning stages (greedy policy)")
-            st.caption("EARLY → MID → LATE: same greedy Play, after more training.")
+            st.markdown("### Training stages (assignment)")
+            st.caption("EARLY / MID / LATE = greedy policy snapshots during training.")
             labels = [r.get("label", f"Episode {r['episode']}") for r in stages]
             choice = st.selectbox("Stage", labels, key="room4_stage")
-            selected = next(r for r in stages if r.get("label", f"Episode {r['episode']}") == choice)
-            traj = [tuple(p) for p in selected["trajectory"]]
-            st.write(
-                f"reward **{selected.get('reward', 0):.2f}** · "
-                f"steps **{selected.get('steps', max(0, len(traj) - 1))}** · "
-                f"success **{selected.get('success', False)}**"
+            selected = next(
+                r for r in stages if r.get("label", f"Episode {r['episode']}") == choice
             )
-            render_continuous_replay(traj, title=choice)
-            if st.button("Play stage", key="room4_play_stage"):
+            traj = [tuple(p) for p in selected["trajectory"]]
+            play_clicked = st.button("Play stage", key="room4_play_stage")
+            if play_clicked:
+                st.session_state.room4_played_stage = choice
+            if st.session_state.get("room4_played_stage") == choice:
+                render_continuous_replay(traj, title=choice)
+            if play_clicked:
                 play_continuous_path(traj, delay=play_delay, title=choice)
 
         greedy = result.get("greedy_rollout")
         if greedy:
             st.markdown("### Play from Start")
             g_traj = [tuple(p) for p in greedy["trajectory"]]
-            st.write(
-                f"reward **{greedy.get('reward', 0):.2f}** · "
-                f"steps **{greedy.get('steps', len(g_traj) - 1)}** · "
-                f"success **{greedy.get('success', False)}**"
-            )
-            render_continuous_replay(g_traj, title="Greedy policy from Start")
-            if st.button("Play from Start", key="room4_play_greedy"):
+            greedy_clicked = st.button("Play from Start", key="room4_play_greedy")
+            if greedy_clicked:
+                st.session_state.room4_played_greedy = True
+            if st.session_state.get("room4_played_greedy"):
+                render_continuous_replay(g_traj, title="Greedy policy from Start")
+            if greedy_clicked:
                 play_continuous_path(g_traj, delay=play_delay, title="Room 4 greedy")
-
-        noisy = [r for r in result.get("replay_episodes", []) if r.get("kind") == "training"]
-        if noisy:
-            with st.expander("Early training episode (ε-greedy mess)", expanded=False):
-                n0 = noisy[0]
-                n_traj = [tuple(p) for p in n0["trajectory"]]
-                render_continuous_replay(n_traj, title=n0.get("label", "Early training"))
     else:
-        st.info("Adjust the sidebar, then press **Train FA**.")
+        st.info("Adjust the sidebar, then press **Train Agent**.")
 
 # --- Room 5 ---
 elif page == "room5":
-    st.subheader("Room 5 — Obstacles")
+    st.markdown('<div class="room-page-head"></div>', unsafe_allow_html=True)
+    st.subheader("Room 5 — Obstacles & Vision")
 
     config, episodes, vision_range, play = room5_sidebar(key_prefix="room5")
     play_delay = play.get("play_delay", 0.10)
-    env = create_room5()
-    env.obstacle_config.vision_range = vision_range
-    render_obstacle_map(env, title="Room 5")
+    env = create_room5(vision_range=vision_range)
 
-    if st.button("Train", type="primary", key="room5_train"):
+    st.markdown("### Map")
+    render_obstacle_map(env, title="Room 5 — Obstacles & Vision")
+
+    if st.button("Train Agent", type="primary", key="room5_train"):
         progress_bar = st.progress(0)
 
-        def callback(ep, metrics):
+        def callback(ep, _metrics):
             progress_bar.progress(min(ep / episodes, 1.0))
 
-        with st.spinner("Training..."):
-            st.session_state.room5_result = train_function_approx(env, episodes, config, callback)
+        with st.spinner("Training FA agent on dynamic obstacle rooms..."):
+            st.session_state.room5_result = train_function_approx(
+                env, episodes, config, callback
+            )
+            st.session_state.room5_played_stage = None
+            st.session_state.room5_played_greedy = False
         st.success("Done.")
 
-    result = st.session_state.room5_result or load_saved("room5_training")
+    result = st.session_state.room5_result
     if result:
         metrics = TrainingMetrics.from_dict(result["metrics"])
-        st.plotly_chart(plot_learning_curves(metrics, "Room 5"), use_container_width=True)
-        replays = result.get("replay_episodes", [])
-        if replays:
-            labels = [r.get("label", f"Episode {r['episode']}") for r in replays]
-            choice = st.selectbox("Replay", labels, key="room5_replay")
-            selected = next(r for r in replays if r.get("label", f"Episode {r['episode']}") == choice)
-            env.reset(seed=selected["episode"])
+        st.markdown("### Learning graph")
+        st.plotly_chart(
+            plot_learning_curves(metrics, "Room 5 — FA + Obstacles"),
+            use_container_width=True,
+        )
+
+        stages = result.get("stage_rollouts") or [
+            r for r in result.get("replay_episodes", []) if r.get("kind") == "greedy"
+        ]
+        if stages:
+            st.markdown("### Training stages")
+            labels = [r.get("label", f"Episode {r['episode']}") for r in stages]
+            choice = st.selectbox("Stage", labels, key="room5_stage")
+            selected = next(
+                r for r in stages if r.get("label", f"Episode {r['episode']}") == choice
+            )
             traj = [tuple(p) for p in selected["trajectory"]]
-            render_obstacle_replay(env, traj)
-            if st.button("Play", key="room5_play"):
-                play_continuous_path(
+            obstacles = [tuple(o) for o in selected.get("obstacles", [])]
+            vr = selected.get("vision_range", result.get("vision_range", vision_range))
+            play_clicked = st.button("Play stage", key="room5_play_stage")
+            if play_clicked:
+                st.session_state.room5_played_stage = choice
+            if st.session_state.get("room5_played_stage") == choice:
+                render_obstacle_replay(
                     traj,
+                    obstacles=obstacles,
+                    vision_range=vr,
+                    title=choice,
+                )
+            if play_clicked:
+                play_obstacle_path(
+                    traj,
+                    obstacles=obstacles,
+                    vision_range=vr,
                     delay=play_delay,
-                    room_size=env.obstacle_config.room_size,
-                    goal_zone=env.obstacle_config.goal_zone,
-                    title="Room 5",
+                    title=choice,
                 )
 
-        if st.button("Evaluate on random rooms", key="room5_eval"):
-            try:
-                eval_result = evaluate_random_room(
-                    env,
-                    np.array(result["weights"]),
-                    episodes=10,
-                    fa_config=result.get("config"),
+        greedy = result.get("greedy_rollout")
+        if greedy:
+            st.markdown("### Play from Start")
+            g_traj = [tuple(p) for p in greedy["trajectory"]]
+            g_obs = [tuple(o) for o in greedy.get("obstacles", [])]
+            g_vr = greedy.get("vision_range", result.get("vision_range", vision_range))
+            greedy_clicked = st.button("Play from Start", key="room5_play_greedy")
+            if greedy_clicked:
+                st.session_state.room5_played_greedy = True
+            if st.session_state.get("room5_played_greedy"):
+                render_obstacle_replay(
+                    g_traj,
+                    obstacles=g_obs,
+                    vision_range=g_vr,
+                    title="Greedy policy from Start",
                 )
-                st.write(
-                    f"Success rate: {eval_result['success_rate']:.1%} · "
-                    f"avg reward: {eval_result['avg_reward']:.2f}"
+            if greedy_clicked:
+                play_obstacle_path(
+                    g_traj,
+                    obstacles=g_obs,
+                    vision_range=g_vr,
+                    delay=play_delay,
+                    title="Room 5 greedy",
                 )
-            except ValueError as exc:
-                st.error(str(exc))
+
+        st.markdown("### Evaluate on random rooms")
+        if st.button("Evaluate on random rooms", key="room5_eval_btn"):
+            weights = result.get("weights")
+            if weights is None:
+                npz = ASSETS_DIR / "room5_weights.npz"
+                if npz.exists():
+                    weights = np.load(npz)["weights"]
+            if weights is None:
+                st.error("No trained weights found — train Room 5 first.")
+            else:
+                try:
+                    st.session_state.room5_eval_result = evaluate_random_room(
+                        env,
+                        np.array(weights),
+                        episodes=8,
+                        fa_config=result.get("config"),
+                    )
+                    st.session_state.room5_eval_played = None
+                except ValueError as exc:
+                    st.error(str(exc))
+
+        eval_result = st.session_state.get("room5_eval_result")
+        if eval_result:
+            st.success(
+                f"Success rate: **{eval_result['success_rate']:.1%}** · "
+                f"avg reward: **{eval_result['avg_reward']:.2f}** "
+                f"({eval_result.get('episodes', len(eval_result.get('rollouts', [])))} random layouts)"
+            )
+            rollouts = eval_result.get("rollouts", [])
+            if rollouts:
+                labels = [r.get("label", f"Room {r.get('episode', i+1)}") for i, r in enumerate(rollouts)]
+                choice = st.selectbox("Random room", labels, key="room5_eval_pick")
+                selected = next(
+                    r
+                    for i, r in enumerate(rollouts)
+                    if r.get("label", f"Room {r.get('episode', i+1)}") == choice
+                )
+                traj = [tuple(p) for p in selected["trajectory"]]
+                obstacles = [tuple(o) for o in selected.get("obstacles", [])]
+                vr = selected.get("vision_range", vision_range)
+                eval_play_clicked = st.button("Play this random room", key="room5_eval_play")
+                if eval_play_clicked:
+                    st.session_state.room5_eval_played = choice
+                if st.session_state.get("room5_eval_played") == choice:
+                    render_obstacle_replay(
+                        traj,
+                        obstacles=obstacles,
+                        vision_range=vr,
+                        title=choice,
+                    )
+                if eval_play_clicked:
+                    play_obstacle_path(
+                        traj,
+                        obstacles=obstacles,
+                        vision_range=vr,
+                        delay=play_delay,
+                        title=choice,
+                    )
     else:
-        st.info("Adjust the sidebar, then press **Train**.")
+        st.info("Adjust the sidebar, then press **Train Agent**.")

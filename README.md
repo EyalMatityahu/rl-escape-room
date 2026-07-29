@@ -44,7 +44,7 @@ streamlit run app.py
 
 |------|-----------|-------------|--------------|
 
-| 1 | Dynamic Programming | `(position, has_key)` on 10×10 grid | 4 directions |
+| 1 | Dynamic Programming | position on 10×10 grid | 4 directions |
 
 | 2 | SARSA | Non-wall cell index on 10×10 grid | 4 directions |
 
@@ -60,22 +60,23 @@ streamlit run app.py
 
 
 
-- **States:** `(agent position, whether the key was collected)`. Non-wall cells × 2 key flags.
+- **States:** Agent position on non-wall cells (10×10).
 
 - **Actions:** Up, Right, Down, Left.
 
-- **Rewards:** `0` per step, `+100` on goal (with key). Key required before exit. Faster paths still preferred via discount **γ**.
+- **Rewards:** `0` per step, `+100` on goal. Faster paths still preferred via discount **γ**.
 
 - **Dynamics:** Slippery (`S`) cells: slip probability `0.20` → intended move `0.8`; remaining split left/right.
 
-- **Termination:** Goal with key, or max steps.
+- **Termination:** Goal, or max steps.
 
-- **Sidebar:** Dynamics (Slip, γ) · Algorithm (Value / Policy Iteration, max iterations) · Goal reward · Max steps.
+- **Sidebar:** Dynamics (Slip, γ) · Algorithm (Policy / Value Iteration, max iterations) · Goal reward · Max steps.
+  Policy Iteration (default) uses **synchronous** policy evaluation (fixed π, no max) then improvement.
   Value Iteration uses **synchronous** Bellman backups (class style: value spreads one ring per iteration).
 
 - **Defaults:** `slip=0.20`, `γ=0.95`, `max_iterations=1000`, goal `+100` (step cost fixed at `0`, solver tolerance fixed at `1e-4`).
 
-- **UI:** Randomize map, inline HTML board, Solve, mean-V convergence chart, V(s) heatmap + arrows, final path, optional explore-by-iteration.
+- **UI:** Randomize map, inline HTML board, Solve, mean-V convergence chart, V(s) heatmap + arrows, final path, optional explore-by-iteration (PE sweeps + improvement).
 
 - **Bounds:** No outer wall ring — walking off the board or into `#` keeps the agent in place.
 
@@ -162,9 +163,11 @@ streamlit run app.py
 
 - **Sidebar:** Same as Room 4 + Vision range.
 
-- **Defaults:** `α=0.05`, `γ=0.95`, `vision_range=3.0`, `episodes=700`.
+- **Defaults:** `α=0.1`, `γ=0.95`, `vision_range=3.0`, `episodes=500`.
+- **Notes:** Obstacle features are normalized for tile coding; collisions are soft
+  (bounce + penalty) so the agent can keep learning toward the goal.
 
-- **UI:** Train Agent, learning curves, episode replay, Play from Start, random-room evaluation.
+- **UI:** Train Agent, learning curves, EARLY→MID→LATE greedy stages, Play from Start, random-room evaluation.
 
 
 

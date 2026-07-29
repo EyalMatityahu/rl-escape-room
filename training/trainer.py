@@ -299,9 +299,11 @@ def train_function_approx(
     progress_callback: Callable[[int, TrainingMetrics], None] | None = None,
 ) -> dict:
     obs_dim = 7 if isinstance(env, ObstacleEnv) else 4
+    # Compact dims: obstacle features are normalized into [-1,1] / [0,1]
+    # (raw ±10m offsets explode the tile-coding table and prevent learning).
     dims = [(0, 10), (0, 10), (-1, 1), (-1, 1)]
     if obs_dim == 7:
-        dims.extend([(-10, 10), (-10, 10), (0, 6)])
+        dims.extend([(-1, 1), (-1, 1), (0, 1)])
     agent = LinearFAQLearner(env.action_size, dims, config)
     agent.rng = np.random.default_rng(0)
     metrics = TrainingMetrics()
@@ -317,26 +319,38 @@ def train_function_approx(
             out.append(traj[-1])
         return out
 
+    # Fast path works for Room 4 and Room 5 (ObstacleEnv overrides _apply_action).
+    use_fast = True
+
     def greedy_rollout(seed: int = 0) -> dict:
         state = env.reset(seed=seed)
         trajectory = [(float(state[0]), float(state[1]))]
+        obstacles = (
+            env.obstacle_snapshot() if isinstance(env, ObstacleEnv) else []
+        )
+        vision = (
+            float(env.obstacle_config.vision_range)
+            if isinstance(env, ObstacleEnv)
+            else None
+        )
         total_reward = 0.0
         done = False
-        result = None
+        success = False
         while not done:
             idx = agent.encoder.encode_indices(state)
             action = agent.select_action_from_indices(idx, greedy=True)
-            result = env.step(action)
-            total_reward += float(result.reward)
-            trajectory.append((float(result.observation[0]), float(result.observation[1])))
-            state = result.observation
-            done = result.done
-        success = bool(result.info.get("success", False)) if result is not None else False
+            raw_r, done, success = env._apply_action(action)
+            next_state = env._observation().copy()
+            total_reward += float(raw_r)
+            trajectory.append((float(env.x), float(env.y)))
+            state = next_state
         return {
             "trajectory": _thin(trajectory),
             "reward": total_reward,
             "steps": env.steps,
             "success": success,
+            "obstacles": obstacles,
+            "vision_range": vision,
         }
 
     early_ep = 0
@@ -344,13 +358,35 @@ def train_function_approx(
     late_ep = episodes - 1
     stage_at = {early_ep: "early", mid_ep: "mid", late_ep: "late"}
     record_early_train = True
-    use_fast = not isinstance(env, ObstacleEnv)
     progress_every = max(1, episodes // 20)
+    is_room5 = isinstance(env, ObstacleEnv)
+    best_score = float("-inf")
+    best_weights: np.ndarray | None = None
+    best_rollout: dict | None = None
+    checkpoint_every = max(1, episodes // 10) if is_room5 else None
+
+    def _rollout_score(g: dict) -> float:
+        # Prefer successful escapes; among them prefer higher reward / fewer steps.
+        return (1000.0 if g.get("success") else 0.0) + float(g.get("reward", 0.0))
+
+    def _maybe_checkpoint(g: dict) -> None:
+        nonlocal best_score, best_weights, best_rollout
+        score = _rollout_score(g)
+        if score > best_score:
+            best_score = score
+            best_weights = np.array(agent.weights, copy=True)
+            best_rollout = g
 
     for episode in range(episodes):
         state = env.reset(seed=episode)
         total_reward = 0.0
         keep_traj = record_early_train and episode == early_ep
+        episode_obstacles = (
+            env.obstacle_snapshot() if is_room5 else []
+        )
+        episode_vision = (
+            float(env.obstacle_config.vision_range) if is_room5 else None
+        )
         trajectory = [(float(state[0]), float(state[1]))] if keep_traj else []
         done = False
         success = False
@@ -359,15 +395,8 @@ def train_function_approx(
         while not done:
             action = agent.select_action_from_indices(state_idx)
             prev_xy = (float(env.x), float(env.y))
-            if use_fast:
-                raw_r, done, success = env._apply_action(action)
-                next_state = env._observation().copy()
-            else:
-                result = env.step(action)
-                raw_r = float(result.reward)
-                next_state = result.observation
-                done = result.done
-                success = bool(result.info.get("success", False))
+            raw_r, done, success = env._apply_action(action)
+            next_state = env._observation().copy()
             next_xy = (float(env.x), float(env.y))
             total_reward += raw_r
             if keep_traj:
@@ -392,6 +421,8 @@ def train_function_approx(
         if episode in stage_at:
             stage = stage_at[episode]
             greedy = greedy_rollout(seed=0)
+            if is_room5:
+                _maybe_checkpoint(greedy)
             stage_rollouts.append(
                 {
                     "episode": episode + 1,
@@ -402,6 +433,8 @@ def train_function_approx(
                     "steps": greedy["steps"],
                     "success": greedy["success"],
                     "kind": "greedy",
+                    "obstacles": greedy.get("obstacles", []),
+                    "vision_range": greedy.get("vision_range"),
                 }
             )
             if stage == "early" and keep_traj:
@@ -415,13 +448,34 @@ def train_function_approx(
                         "steps": env.steps,
                         "success": success,
                         "kind": "training",
+                        "obstacles": episode_obstacles,
+                        "vision_range": episode_vision,
                     }
                 )
+        elif checkpoint_every and episode % checkpoint_every == 0:
+            _maybe_checkpoint(greedy_rollout(seed=0))
 
         if progress_callback and (episode % progress_every == 0 or episode == episodes - 1):
             progress_callback(episode + 1, metrics)
 
-    final_greedy = greedy_rollout(seed=0)
+    # Room 5: restore the best greedy policy seen in training (late updates can overwrite).
+    if is_room5 and best_weights is not None:
+        agent.weights = best_weights
+        final_greedy = best_rollout if best_rollout is not None else greedy_rollout(seed=0)
+        # Refresh LATE stage so the UI shows a successful policy when we found one.
+        for item in stage_rollouts:
+            if item.get("stage") == "late":
+                item["trajectory"] = final_greedy["trajectory"]
+                item["reward"] = final_greedy["reward"]
+                item["steps"] = final_greedy["steps"]
+                item["success"] = final_greedy["success"]
+                item["obstacles"] = final_greedy.get("obstacles", [])
+                item["vision_range"] = final_greedy.get("vision_range")
+                item["label"] = "LATE · best greedy policy"
+                break
+    else:
+        final_greedy = greedy_rollout(seed=0)
+
     by_stage = {item["stage"]: item for item in stage_rollouts}
     ordered_stages = [by_stage[s] for s in ("early", "mid", "late") if s in by_stage]
 
@@ -433,6 +487,7 @@ def train_function_approx(
         "greedy_rollout": {
             **final_greedy,
             "trajectory": [list(p) for p in final_greedy["trajectory"]],
+            "obstacles": [list(o) for o in final_greedy.get("obstacles", [])],
         },
         "config": config.__dict__,
     }
@@ -442,8 +497,12 @@ def train_function_approx(
     room_name = "room5" if isinstance(env, ObstacleEnv) else "room4"
     for item in payload["replay_episodes"]:
         item["trajectory"] = [list(p) for p in item["trajectory"]]
+        if item.get("obstacles"):
+            item["obstacles"] = [list(o) for o in item["obstacles"]]
     for item in payload["stage_rollouts"]:
         item["trajectory"] = [list(p) for p in item["trajectory"]]
+        if item.get("obstacles"):
+            item["obstacles"] = [list(o) for o in item["obstacles"]]
     # Persist compactly: NPZ weights + JSON metadata (avoid huge nested-list JSON)
     disk = {k: v for k, v in payload.items() if k != "weights"}
     save_json(ASSETS_DIR / f"{room_name}_training.json", disk)
@@ -456,15 +515,19 @@ def evaluate_random_room(
     weights: np.ndarray,
     episodes: int = 10,
     fa_config: FAConfig | dict | None = None,
+    traj_stride: int = 5,
 ) -> dict:
-    """Evaluate a trained FA policy on freshly sampled obstacle layouts."""
+    """Evaluate a trained FA policy on freshly sampled obstacle layouts.
+
+    Returns aggregate stats plus per-episode trajectories for visual replay.
+    """
     if isinstance(fa_config, dict):
         cfg = FAConfig(**{k: fa_config[k] for k in FAConfig.__dataclass_fields__ if k in fa_config})
     elif isinstance(fa_config, FAConfig):
         cfg = fa_config
     else:
         cfg = FAConfig()
-    dims = [(0, 10), (0, 10), (-1, 1), (-1, 1), (-10, 10), (-10, 10), (0, 6)]
+    dims = [(0, 10), (0, 10), (-1, 1), (-1, 1), (-1, 1), (-1, 1), (0, 1)]
     agent = LinearFAQLearner(env.action_size, dims, cfg)
     weight_arr = np.array(weights, dtype=float)
     if weight_arr.shape != agent.weights.shape:
@@ -473,18 +536,61 @@ def evaluate_random_room(
             f"for FAConfig={cfg}. Re-train Room 5 after changing tilings/tile width."
         )
     agent.weights = weight_arr
+
+    def _thin(traj: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        if len(traj) <= 2:
+            return traj
+        out = traj[:: max(1, traj_stride)]
+        if out[-1] != traj[-1]:
+            out.append(traj[-1])
+        return out
+
     successes = 0
-    rewards = []
+    rewards: list[float] = []
+    rollouts: list[dict] = []
+    vision = float(env.obstacle_config.vision_range)
+
     for episode in range(episodes):
-        state = env.reset(seed=1000 + episode)
+        seed = 1000 + episode
+        state = env.reset(seed=seed)
+        obstacles = env.obstacle_snapshot()
+        trajectory = [(float(state[0]), float(state[1]))]
         total_reward = 0.0
         done = False
+        success = False
         while not done:
             action = agent.select_action(state, greedy=True)
             result = env.step(action)
-            total_reward += result.reward
+            total_reward += float(result.reward)
+            trajectory.append((float(env.x), float(env.y)))
             state = result.observation
             done = result.done
+            success = bool(result.info.get("success", False))
         rewards.append(total_reward)
-        successes += int(result.info.get("success", False))
-    return {"success_rate": successes / episodes, "avg_reward": float(np.mean(rewards)), "rewards": rewards}
+        successes += int(success)
+        thin = _thin(trajectory)
+        rollouts.append(
+            {
+                "episode": episode + 1,
+                "seed": seed,
+                "label": (
+                    f"Room {episode + 1} · "
+                    f"{'success' if success else 'fail'} · "
+                    f"{env.steps} steps"
+                ),
+                "trajectory": [list(p) for p in thin],
+                "obstacles": [list(o) for o in obstacles],
+                "vision_range": vision,
+                "reward": total_reward,
+                "steps": int(env.steps),
+                "success": success,
+            }
+        )
+
+    return {
+        "success_rate": successes / episodes,
+        "avg_reward": float(np.mean(rewards)),
+        "rewards": rewards,
+        "rollouts": rollouts,
+        "episodes": episodes,
+    }

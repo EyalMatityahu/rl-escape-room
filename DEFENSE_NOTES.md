@@ -13,9 +13,11 @@
 
 ### Dynamic Programming
 - We know the full model `P(s'|s,a)` including slippery transitions.
-- Value Iteration (default): synchronous Bellman optimality backup — each iteration
+- Policy Iteration (default): synchronous policy evaluation of a *fixed* π
+  (no max over actions) until δ < θ, then one greedy improvement step; repeat
+  until the policy is stable.
+- Value Iteration: synchronous Bellman optimality backup — each iteration
   updates every state from the *previous* V only, so value spreads one ring from the goal.
-- Policy iteration alternates policy evaluation and improvement.
 
 ### SARSA
 - Update: `Q(s,a) <- Q(s,a) + alpha * (r + gamma * Q(s',a') - Q(s,a))`

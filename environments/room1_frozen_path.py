@@ -9,7 +9,7 @@ from environments.grid_env import GridConfig, GridEnv
 DEFAULT_LAYOUT = [
     "A...S.....",
     ".####.#...",
-    ".S..K.S...",
+    ".S....S...",
     ".#.##.#...",
     ".S....S...",
     ".######...",
@@ -47,8 +47,14 @@ def _reachable(grid: list[list[str]], start: tuple[int, int], goal: tuple[int, i
     return False
 
 
-def validate_room1_layout(layout: list[str], require_key: bool = True) -> tuple[bool, str]:
+def strip_room1_keys(layout: list[str]) -> list[str]:
+    """Room 1 no longer uses a key — replace any leftover K with empty floor."""
+    return [row.replace("K", ".") for row in layout]
+
+
+def validate_room1_layout(layout: list[str]) -> tuple[bool, str]:
     """Return (ok, error_message)."""
+    layout = strip_room1_keys(layout)
     if len(layout) != 10 or any(len(row) != 10 for row in layout):
         return False, "Map must be exactly 10×10."
     flat = "".join(layout)
@@ -58,21 +64,13 @@ def validate_room1_layout(layout: list[str], require_key: bool = True) -> tuple[
         return False, "Place exactly one Start (A)."
     if flat.count("G") != 1:
         return False, "Place exactly one Goal (G)."
-    if require_key and flat.count("K") != 1:
-        return False, "Place exactly one Key (K)."
     if "S" not in flat:
         return False, "Add at least one slippery cell (S)."
 
     grid = [list(row) for row in layout]
     start = next((r, c) for r in range(10) for c in range(10) if grid[r][c] == "A")
     goal = next((r, c) for r in range(10) for c in range(10) if grid[r][c] == "G")
-    if require_key:
-        key = next((r, c) for r in range(10) for c in range(10) if grid[r][c] == "K")
-        if not _reachable(grid, start, key):
-            return False, "Start cannot reach the Key (blocked by walls)."
-        if not _reachable(grid, key, goal):
-            return False, "Key cannot reach the Goal (blocked by walls)."
-    elif not _reachable(grid, start, goal):
+    if not _reachable(grid, start, goal):
         return False, "Start cannot reach the Goal (blocked by walls)."
     return True, ""
 
@@ -90,20 +88,19 @@ def generate_random_room1_layout(seed: int | None = None) -> list[str]:
             grid[r][c] = "#"
 
         floors = [(r, c) for r in range(n) for c in range(n) if grid[r][c] == "."]
-        if len(floors) < 14:
+        if len(floors) < 12:
             continue
 
-        start, key, goal = rng.sample(floors, 3)
+        start, goal = rng.sample(floors, 2)
         if abs(start[0] - goal[0]) + abs(start[1] - goal[1]) < 6:
             continue
-        if not _reachable(grid, start, key) or not _reachable(grid, key, goal):
+        if not _reachable(grid, start, goal):
             continue
 
         grid[start[0]][start[1]] = "A"
-        grid[key[0]][key[1]] = "K"
         grid[goal[0]][goal[1]] = "G"
 
-        remaining = [p for p in floors if p not in (start, key, goal)]
+        remaining = [p for p in floors if p not in (start, goal)]
         slip_count = min(len(remaining), rng.randint(4, 9))
         for r, c in rng.sample(remaining, slip_count):
             grid[r][c] = "S"
@@ -117,12 +114,13 @@ def generate_random_room1_layout(seed: int | None = None) -> list[str]:
 
 
 def create_room1(layout: list[str] | None = None) -> GridEnv:
-    """Ice room with slippery tiles and a required key before the exit."""
+    """Ice room with slippery tiles — reach the exit (no key)."""
+    cleaned = strip_room1_keys(layout or DEFAULT_LAYOUT)
     config = GridConfig(
-        layout=layout or DEFAULT_LAYOUT,
+        layout=cleaned,
         step_penalty=0.0,
         goal_bonus=100.0,
-        require_key=True,
+        require_key=False,
         slippery_prob=0.8,
         max_steps=150,
     )

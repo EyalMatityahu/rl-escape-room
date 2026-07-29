@@ -33,14 +33,19 @@ def test_room1_transition_probs_sum_to_one():
             assert abs(total - 1.0) < 1e-8
 
 
-def test_room1_cannot_finish_without_key():
+def test_room1_reaching_goal_finishes():
     env = create_room1()
     env.reset(seed=0)
     env.agent_pos = env.goal_pos
-    env.has_key = False
-    assert env._is_done(env.goal_pos) is False
-    env.has_key = True
     assert env._is_done(env.goal_pos) is True
+
+
+def test_room1_no_key_required():
+    env = create_room1()
+    assert env.config.require_key is False
+    assert env.key_pos is None
+    assert env.dp_state_count() == env.n_states
+    assert "K" not in "".join(env.config.layout)
 
 
 def test_room1_slippery_split():
@@ -86,10 +91,10 @@ def test_room1_vi_iteration1_only_one_step_from_goal():
 
     assert np.allclose(v1, expected, atol=1e-9)
     positive = np.where(v1 > 1e-6)[0]
-    assert 1 <= len(positive) <= 12  # typically the few neighbors of G (with key)
+    assert 1 <= len(positive) <= 12  # typically the few neighbors of G
     # Goal terminal itself stays 0
     goal_idx = env.state_to_idx[env.goal_pos]
-    assert abs(v1[env.encode_dp_state(goal_idx, True)]) < 1e-9
+    assert abs(v1[goal_idx]) < 1e-9
 
 
 def test_room1_final_policy_succeeds_often():
@@ -106,8 +111,151 @@ def test_room1_goal_terminal_value_is_zero():
     _, values, _, _, meta = policy_iteration(transitions, gamma=0.95, theta=1e-5)
     assert meta["converged"]
     goal_idx = env.state_to_idx[env.goal_pos]
-    v_goal = values[env.encode_dp_state(goal_idx, True)]
+    v_goal = values[goal_idx]
     assert abs(v_goal) < 1e-6
+
+
+def _tiny_chain_mdp(gamma: float = 0.5):
+    """3-state MDP where sync vs async PE differ on sweep 1.
+
+    s0 --a0--> goal (reward 5, done)
+    s1 --a0--> s0 (reward 0)
+    s2 terminal absorbing
+    """
+    # actions: only action 0 matters; pad with same for action 1
+    goal = [
+        [(1.0, 2, 0.0, True)],
+        [(1.0, 2, 0.0, True)],
+    ]
+    s0 = [
+        [(1.0, 2, 5.0, True)],
+        [(1.0, 2, 5.0, True)],
+    ]
+    s1 = [
+        [(1.0, 0, 0.0, False)],
+        [(1.0, 0, 0.0, False)],
+    ]
+    return [s0, s1, goal], gamma
+
+
+def test_policy_evaluation_is_synchronous_from_v_old_only():
+    from algorithms.dynamic_programming import evaluate_policy
+
+    transitions, gamma = _tiny_chain_mdp()
+    policy = np.array([0, 0, 0], dtype=int)
+    # One synchronous sweep from zeros: V[0]=5, V[1]=0 (uses V_old[0]=0), V[2]=0
+    # Async ascending would set V[1]=gamma*5 after updating V[0] first.
+    values = evaluate_policy(policy, transitions, gamma=gamma, theta=1e-12, max_sweeps=1)
+    assert abs(values[0] - 5.0) < 1e-9
+    assert abs(values[1] - 0.0) < 1e-9
+    assert abs(values[2] - 0.0) < 1e-9
+
+
+def test_policy_evaluation_does_not_use_max_over_actions():
+    from algorithms.dynamic_programming import evaluate_policy, _action_q_values
+
+    # s0: a0 stays (0 reward), a1 goes to terminal with +10
+    # Fixed policy picks a0 → V(s0) must stay 0, not the max-action value.
+    transitions = [
+        [
+            [(1.0, 0, 0.0, False)],
+            [(1.0, 1, 10.0, True)],
+        ],
+        [
+            [(1.0, 1, 0.0, True)],
+            [(1.0, 1, 0.0, True)],
+        ],
+    ]
+    policy = np.array([0, 0], dtype=int)  # always a0
+    values = evaluate_policy(policy, transitions, gamma=0.9, theta=1e-10)
+    assert abs(values[0]) < 1e-8
+    assert abs(values[1]) < 1e-8
+    # Sanity: greedy backup would be positive
+    q = _action_q_values(transitions[0], values, 0.9)
+    assert float(np.max(q)) > 1.0
+
+
+def test_policy_unchanged_during_evaluation_sweeps():
+    env = create_room1()
+    T = env.build_transition_model()
+    _, _, _, snapshots, meta = policy_iteration(T, gamma=0.95, theta=1e-4)
+    assert meta["converged"]
+    # Within Policy Iteration 1, all evaluation sweeps share the same π
+    pe = [s for s in snapshots if s.get("kind") == "evaluation_sweep" and s["policy_iteration"] == 1]
+    assert len(pe) >= 1
+    first_pi = np.array(pe[0]["policy"])
+    for snap in pe:
+        assert np.array_equal(np.array(snap["policy"]), first_pi)
+
+
+def test_goal_reward_only_on_entering_not_while_staying():
+    env = create_room1()
+    T = env.build_transition_model()
+    goal_idx = env.state_to_idx[env.goal_pos]
+    # Terminal self-loop reward must be 0 (no repeated goal bonus)
+    for a in range(len(T[goal_idx])):
+        for prob, next_s, reward, done in T[goal_idx][a]:
+            assert done is True
+            assert next_s == goal_idx
+            assert abs(reward) < 1e-12
+            assert abs(prob - 1.0) < 1e-12
+
+
+def test_policy_improvement_only_after_evaluation_converged():
+    env = create_room1()
+    T = env.build_transition_model()
+    _, _, history, snapshots, meta = policy_iteration(T, gamma=0.95, theta=1e-4)
+    assert meta["converged"]
+    theta = meta["theta"]
+    for h in history:
+        # Last PE sweep for this outer iteration must have δ < θ
+        pe = [
+            s
+            for s in snapshots
+            if s.get("kind") == "evaluation_sweep"
+            and s["policy_iteration"] == h["iteration"]
+        ]
+        assert pe
+        assert pe[-1]["delta"] < theta
+        improve = next(
+            s
+            for s in snapshots
+            if s.get("kind") == "improvement" and s["policy_iteration"] == h["iteration"]
+        )
+        # Improvement snapshot appears after the last PE sweep in the list
+        assert snapshots.index(improve) > snapshots.index(pe[-1])
+
+
+def test_policy_iteration_stops_when_policy_stable():
+    env = create_room1()
+    T = env.build_transition_model()
+    policy, _, history, snapshots, meta = policy_iteration(T, gamma=0.95, theta=1e-5)
+    assert meta["converged"] is True
+    assert meta["stop_reason"] == "policy_stable"
+    assert history[-1]["policy_stable"] is True
+    assert history[-1]["policy_changes"] == 0
+    final_imp = [s for s in snapshots if s.get("kind") == "improvement"][-1]
+    assert final_imp["policy_stable"] is True
+    assert np.array_equal(policy, np.array(final_imp["policy"]))
+
+
+def test_policy_iteration_snapshots_are_independent_copies():
+    env = create_room1()
+    T = env.build_transition_model()
+    _, _, _, snapshots, _ = policy_iteration(T, gamma=0.95, theta=1e-4)
+    assert len(snapshots) >= 2
+    # Mutating one snapshot must not change another
+    snap0_vals = snapshots[0]["values"]
+    snap1_vals = snapshots[1]["values"]
+    original1 = list(snap1_vals)
+    snap0_vals[0] = 123456.789
+    assert snapshots[1]["values"] == original1
+    # Policy lists are also independent
+    if "policy" in snapshots[0] and "policy" in snapshots[1]:
+        p0 = snapshots[0]["policy"]
+        original_p1 = list(snapshots[1]["policy"])
+        p0[0] = 99
+        assert snapshots[1]["policy"] == original_p1
 
 
 def test_room1_off_board_stays_in_place():
@@ -126,6 +274,7 @@ def test_room1_random_layout_valid_and_no_full_border():
     layout = generate_random_room1_layout(seed=7)
     ok, err = validate_room1_layout(layout)
     assert ok, err
+    assert "K" not in "".join(layout)
     # Not a solid outer ring of walls
     assert not all(ch == "#" for ch in layout[0])
     assert not all(row[0] == "#" for row in layout)
@@ -183,8 +332,8 @@ def test_sarsa_update_matches_class_equation():
     agent.q_table[0, 0] = 2.0
     agent.q_table[1, 1] = 5.0
     agent.update(0, 0, -0.15, 1, 1, done=False)
-    # 2.0 + 0.1 * ((-0.15 + 0.95*5) - 2.0) = 2.0 + 0.1*(4.6) = 2.46
-    assert abs(agent.q_table[0, 0] - 2.46) < 1e-9
+    # target = -0.15 + 0.95*5 = 4.6;  2.0 + 0.1*(4.6 - 2.0) = 2.26
+    assert abs(agent.q_table[0, 0] - 2.26) < 1e-9
 
 
 def test_edge_greedy_avoids_noop_bump():
@@ -264,6 +413,60 @@ def test_room5_obstacle_width_and_vision():
         assert o.width == 0.5
     obs = env._observation()
     assert obs.shape == (7,)
+    # Normalized relative features stay in compact ranges for tile coding
+    assert -1.0 - 1e-6 <= obs[4] <= 1.0 + 1e-6
+    assert -1.0 - 1e-6 <= obs[5] <= 1.0 + 1e-6
+    assert 0.0 - 1e-6 <= obs[6] <= 1.0 + 1e-6
+
+
+def test_room5_obstacles_resampled_each_episode():
+    env = create_room5(vision_range=3.0)
+    env.reset(seed=1)
+    layout_a = env.obstacle_snapshot()
+    env.reset(seed=2)
+    layout_b = env.obstacle_snapshot()
+    # Different seeds should usually differ; at minimum both valid
+    assert layout_a and layout_b
+    assert all(abs(o[2] - 0.5) < 1e-9 for o in layout_a)
+    assert layout_a != layout_b
+
+
+def test_room5_collision_is_soft_and_penalized():
+    from environments.room5_obstacles import Obstacle
+
+    env = create_room5()
+    env.reset(seed=0)
+    env.obstacles = [Obstacle(x=env.x + 0.1, y=env.y, width=0.5)]
+    # Move right into the obstacle
+    right = env.actions.index((1, 0))
+    before = (env.x, env.y)
+    result = env.step(right)
+    # Soft collision: bounced back, episode may continue
+    assert abs(result.observation[0] - before[0]) < 1e-9
+    assert abs(result.observation[1] - before[1]) < 1e-9
+    assert result.info.get("collision") is True
+    assert result.reward <= -env.obstacle_config.collision_penalty
+    assert result.info.get("success") is False
+
+
+def test_room5_observation_has_obstacle_features():
+    env = create_room5()
+    obs = env.reset(seed=3)
+    assert obs.shape == (7,)
+
+
+def test_room5_fa_learns_toward_goal():
+    from algorithms.function_approx import FAConfig
+    from training.trainer import train_function_approx
+
+    env = create_room5(vision_range=3.0)
+    cfg = FAConfig(alpha=0.1, gamma=0.95, epsilon_start=1.0, epsilon_end=0.05, epsilon_decay=0.99)
+    result = train_function_approx(env, episodes=300, config=cfg)
+    greedy = result["greedy_rollout"]
+    assert greedy["success"], (
+        f"expected goal reach after training, got steps={greedy['steps']} "
+        f"reward={greedy['reward']}"
+    )
 
 
 def test_sarsa_update_changes_q_table():
@@ -309,9 +512,3 @@ def test_room4_fa_learns_toward_goal():
     early_dist = ((early_end[0] - 9.25) ** 2 + (early_end[1] - 9.25) ** 2) ** 0.5
     late_dist = ((late_end[0] - 9.25) ** 2 + (late_end[1] - 9.25) ** 2) ** 0.5
     assert stages["late"]["success"] or late_dist < early_dist
-
-
-def test_room5_observation_has_obstacle_features():
-    env = create_room5()
-    obs = env.reset(seed=3)
-    assert obs.shape == (7,)

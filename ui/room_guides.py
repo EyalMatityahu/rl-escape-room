@@ -124,3 +124,81 @@ Uses the **max** next Q (off-policy), not the action that was actually explored.
 - This room is harder on purpose: teleports + a patrol enemy, so the state includes enemy phase.
             """
         )
+
+
+def render_room4_guide() -> None:
+    """Room 4 — continuous state + linear FA Q-Learning with tile coding."""
+    st.markdown(
+        """
+**Assignment:** continuous room → **Linear Function Approximation Q-Learning** + **tile coding**
+(not a Q-table — the state space is continuous).
+
+**Goal:** reach the green **goal zone** (top-right). Faster escapes score higher.
+
+**State / actions (assignment spec):**
+- State: `(x, y, vx, vy)` with `x,y ∈ [0,10]` meters
+- Every `dt = 0.02` s choose a velocity pair `vx,vy ∈ {-1,0,1}` → **9 actions**
+
+**How learning works (simple):**
+1. Tile coding turns the continuous state into a few active features (“tiles”).
+2. Q is approximated linearly: \(Q(s,a) \\approx w_a^\\top \\phi(s)\).
+3. Updates use **Q-Learning** (off-policy, `max` next Q).
+4. Potential shaping toward the goal helps training.
+
+**What to do:** set sidebar params → **Train Agent** → read the learning graph →
+pick **EARLY / MID / LATE** training stages → **Play from Start**.
+        """
+    )
+    with st.expander("What each sidebar parameter does", expanded=False):
+        st.markdown(
+            """
+| Parameter | Meaning |
+|-----------|---------|
+| **Discount γ** | How much future reward matters. |
+| **Episodes** | How many practice runs during training. |
+| **Learning rate α** | Update strength (internally ÷ #tilings). |
+| **Epsilon start / end / decay** | Explore a lot early → gradually exploit. |
+| **Tile codings** | Number of overlapping tilings. |
+| **Tile width** | Size of each tile (larger = more generalization). |
+| **Delay per step** | Animation speed for **Play** only. |
+            """
+        )
+
+
+def render_room5_guide() -> None:
+    """Room 5 — continuous FA with dynamic obstacles and limited vision."""
+    st.markdown(
+        """
+**Assignment (optional Room 5):** continuous room like Room 4, plus **dynamic obstacles**
+(width **0.5 m**, new count/positions every episode) and a controllable **vision range**.
+
+**Goal:** reach the green goal zone without hitting black obstacles. Faster escapes score higher.
+
+**State / observation:**
+- Dynamics: `(x, y, vx, vy)` with `dt = 0.02`, `vx,vy ∈ {-1,0,1}` (9 actions)
+- Extra features the agent *sees*: nearest visible obstacle `(dx, dy)` + visible count
+- Obstacles outside vision range are **hidden** (partial observability)
+
+**Learning:** linear function approximation + tile coding (same family as Room 4).
+
+**What to do:** set **Vision range** → **Train Agent** → read learning curves →
+EARLY/MID/LATE greedy stages → **Play from Start** → **Evaluate on random rooms**.
+        """
+    )
+    with st.expander("What each sidebar parameter does", expanded=False):
+        st.markdown(
+            """
+| Parameter | Meaning |
+|-----------|---------|
+| **Discount γ** | How much future reward matters. |
+| **Episodes** | Practice runs (default 500). |
+| **Learning rate α** | Update strength (internally ÷ #tilings). |
+| **Epsilon schedule** | Explore a lot early, then exploit. |
+| **Tile codings / width** | How fine the tile-coding features are. |
+| **Vision range** | How far (meters) the agent can see obstacles. |
+| **Delay per step** | Animation speed for Play only. |
+
+Collisions are soft (bounce + penalty) so training can keep going toward the goal.
+The LATE stage shows the **best** greedy policy found during training.
+            """
+        )

@@ -141,77 +141,23 @@ def render_rollout_summary(
     env: GridEnv,
     rollout: dict,
     heading: str = "Rollout result",
-    gamma: float = 0.95,
-    values: np.ndarray | None = None,
 ) -> None:
-    """Show discounted return G = Σ γ^t r_t (class Bellman style), plus V(start)."""
+    """Short final-rollout outcome (escaped / failed + steps)."""
     steps = int(rollout.get("steps", 0))
     success = bool(rollout.get("success", False))
-    rewards = [float(r) for r in rollout.get("rewards", [])]
-
-    # Fallback if older saved rollouts have no per-step rewards
-    if not rewards and steps > 0:
-        step_r = -float(env.config.step_penalty)
-        rewards = [step_r] * steps
-        if success:
-            rewards[-1] += float(env.config.goal_bonus)
-        elif steps >= int(env.config.max_steps):
-            rewards[-1] -= 1.0
-
-    discounted = 0.0
-    for t, r in enumerate(rewards):
-        discounted += (gamma**t) * r
 
     if success:
-        outcome = "Escaped — reached the exit **with the key**."
+        if env.config.require_key:
+            outcome = f"Escaped — reached the exit with the key in **{steps}** steps."
+        else:
+            outcome = f"Escaped — reached the exit in **{steps}** steps."
     elif steps >= int(env.config.max_steps):
         outcome = f"Failed — hit **max steps ({env.config.max_steps})** without exiting."
     else:
-        outcome = "Failed — episode ended early."
+        outcome = f"Failed — episode ended early after **{steps}** steps."
 
     st.markdown(f"**{heading}**")
     st.markdown(outcome)
-    st.markdown(
-        f"Class / Bellman return (same idea as **R + γ·V**) with **γ = {gamma:g}**:"
-    )
-    st.latex(r"G = r_0 + \gamma r_1 + \gamma^2 r_2 + \cdots = \sum_{t=0}^{T-1} \gamma^{t}\, r_t")
-
-    # Compact expansion of a few terms so it matches the lecture style
-    if rewards:
-        preview_n = min(4, len(rewards))
-        parts = []
-        for t in range(preview_n):
-            if t == 0:
-                parts.append(f"{rewards[t]:.2f}")
-            else:
-                parts.append(rf"{gamma:g}^{{{t}}}\cdot({rewards[t]:.2f})")
-        preview = " + ".join(parts)
-        if len(rewards) > preview_n:
-            preview += r" + \cdots"
-        st.latex(preview + rf" = {discounted:.2f}")
-
-    st.markdown(f"**Discounted return G: {discounted:.2f}** · steps **{steps}**")
-
-    if values is not None:
-        # V(start) is what DP actually optimizes (expected discounted return)
-        start_idx = env.state_to_idx[env.start_pos]
-        if env.config.require_key and len(values) == env.dp_state_count():
-            v_start = float(values[env.encode_dp_state(start_idx, False)])
-            st.markdown(
-                f"**V(start) from DP: {v_start:.2f}** "
-                "(expected G under this policy, including slips — Bellman backup target)."
-            )
-        elif start_idx < len(values):
-            v_start = float(values[start_idx])
-            st.markdown(
-                f"**V(start) from DP: {v_start:.2f}** "
-                "(expected G under this policy)."
-            )
-
-    st.caption(
-        "DP does not use the raw sum of rewards. "
-        "It uses discounted returns via the Bellman equation: V(s) = E[R + γ V(s')]."
-    )
 
 
 def render_continuous_map(env: ContinuousEnv, title: str = "Continuous Room Map"):
@@ -269,7 +215,7 @@ def render_policy_heatmap(
 ):
     """Show one V(s) heatmap + greedy arrows + numeric value per cell.
 
-    Goal (with key) / trap are terminal → V=0 and no policy arrow (class convention).
+    Goal / trap are terminal → V=0 and no policy arrow (class convention).
     """
     grid_values = np.zeros((env.n_rows, env.n_cols))
     grid_policy = np.full((env.n_rows, env.n_cols), -1, dtype=int)
@@ -519,66 +465,144 @@ def play_continuous_path(
 def render_obstacle_map(env: ObstacleEnv, title: str = "Obstacle Room Map"):
     fig, ax = plt.subplots(figsize=MAP_FIGSIZE)
     env.reset(seed=0)
-    ax.set_xlim(0, env.obstacle_config.room_size)
-    ax.set_ylim(0, env.obstacle_config.room_size)
-    ax.set_aspect("equal")
-    xmin, xmax, ymin, ymax = env.obstacle_config.goal_zone
-    ax.add_patch(
-        mpatches.Rectangle((xmin, ymin), xmax - xmin, ymax - ymin, color="#3cb371", alpha=0.5, label="Goal zone")
+    _draw_obstacle_scene(
+        ax,
+        room_size=env.obstacle_config.room_size,
+        goal_zone=env.obstacle_config.goal_zone,
+        obstacles=env.obstacle_snapshot(),
+        vision_range=env.obstacle_config.vision_range,
+        agent_xy=(env.x, env.y),
+        trajectory=None,
+        title=title,
     )
-    for obstacle in env.obstacles:
-        half = obstacle.width / 2
-        ax.add_patch(
-            mpatches.Rectangle(
-                (obstacle.x - half, obstacle.y - half),
-                obstacle.width,
-                obstacle.width,
-                color="#333333",
-                label="Obstacle" if obstacle is env.obstacles[0] else None,
-            )
-        )
-    vision = mpatches.Circle(
-        (env.x, env.y),
-        env.obstacle_config.vision_range,
-        color="#7ec8e3",
-        alpha=0.2,
-        label=f"Vision ({env.obstacle_config.vision_range}m)",
-    )
-    ax.add_patch(vision)
-    ax.plot(env.x, env.y, "o", color="#ff6b6b", markersize=9, label="Agent")
-    ax.set_title(title)
-    ax.grid(True, alpha=0.3)
-    ax.legend(loc="upper left", fontsize=8)
     fig.tight_layout()
     _show_fig(fig)
 
 
-def render_obstacle_replay(env: ObstacleEnv, trajectory: list[tuple[float, float]]):
-    fig, ax = plt.subplots(figsize=MAP_FIGSIZE)
-    ax.set_xlim(0, env.obstacle_config.room_size)
-    ax.set_ylim(0, env.obstacle_config.room_size)
+def _draw_obstacle_scene(
+    ax,
+    room_size: float,
+    goal_zone: tuple[float, float, float, float],
+    obstacles: list[tuple[float, float, float]] | None,
+    vision_range: float | None,
+    agent_xy: tuple[float, float] | None,
+    trajectory: list[tuple[float, float]] | None,
+    title: str,
+) -> None:
+    ax.set_xlim(0, room_size)
+    ax.set_ylim(0, room_size)
     ax.set_aspect("equal")
-    xmin, xmax, ymin, ymax = env.obstacle_config.goal_zone
-    ax.add_patch(mpatches.Rectangle((xmin, ymin), xmax - xmin, ymax - ymin, color="#3cb371", alpha=0.45, label="Goal"))
-    for i, obstacle in enumerate(env.obstacles):
-        half = obstacle.width / 2
+    xmin, xmax, ymin, ymax = goal_zone
+    ax.add_patch(
+        mpatches.Rectangle(
+            (xmin, ymin), xmax - xmin, ymax - ymin, color="#3cb371", alpha=0.5, label="Goal zone"
+        )
+    )
+    for i, obs in enumerate(obstacles or []):
+        ox, oy, width = float(obs[0]), float(obs[1]), float(obs[2]) if len(obs) > 2 else 0.5
+        half = width / 2
         ax.add_patch(
             mpatches.Rectangle(
-                (obstacle.x - half, obstacle.y - half),
-                obstacle.width,
-                obstacle.width,
+                (ox - half, oy - half),
+                width,
+                width,
                 color="#333333",
-                label="Obstacle" if i == 0 else None,
+                label="Obstacle (0.5 m)" if i == 0 else None,
+            )
+        )
+    if agent_xy is not None and vision_range is not None:
+        ax.add_patch(
+            mpatches.Circle(
+                agent_xy,
+                vision_range,
+                color="#7ec8e3",
+                alpha=0.18,
+                label=f"Vision ({vision_range:g} m)",
             )
         )
     if trajectory:
         xs = [p[0] for p in trajectory]
         ys = [p[1] for p in trajectory]
-        ax.plot(xs, ys, "-o", color="#ff6b6b", markersize=2.5)
+        ax.plot(xs, ys, "-o", color="#ff6b6b", markersize=2.5, linewidth=1.2)
         ax.scatter([xs[0]], [ys[0]], color="#f4c430", s=80, edgecolors="black", zorder=5, label="Start")
         ax.scatter([xs[-1]], [ys[-1]], color="#3498db", s=80, edgecolors="black", zorder=5, label="End")
-    ax.set_title("Obstacle Room Replay")
+    elif agent_xy is not None:
+        ax.plot(agent_xy[0], agent_xy[1], "o", color="#ff6b6b", markersize=9, label="Agent")
+    ax.set_title(title)
     ax.grid(True, alpha=0.3)
     ax.legend(loc="upper left", fontsize=8)
+
+
+def render_obstacle_replay(
+    trajectory: list[tuple[float, float]],
+    obstacles: list[tuple[float, float, float]] | None = None,
+    vision_range: float | None = 3.0,
+    room_size: float = 10.0,
+    goal_zone: tuple[float, float, float, float] = (8.5, 10.0, 8.5, 10.0),
+    title: str = "Obstacle Room Replay",
+    env: ObstacleEnv | None = None,
+):
+    """Replay a path; prefers saved obstacles, else falls back to env layout."""
+    if env is not None:
+        room_size = env.obstacle_config.room_size
+        goal_zone = env.obstacle_config.goal_zone
+        if obstacles is None:
+            obstacles = env.obstacle_snapshot()
+        if vision_range is None:
+            vision_range = env.obstacle_config.vision_range
+    fig, ax = plt.subplots(figsize=MAP_FIGSIZE)
+    agent_xy = trajectory[-1] if trajectory else None
+    _draw_obstacle_scene(
+        ax,
+        room_size=room_size,
+        goal_zone=goal_zone,
+        obstacles=obstacles,
+        vision_range=vision_range,
+        agent_xy=agent_xy,
+        trajectory=trajectory,
+        title=title,
+    )
     fig.tight_layout()
     _show_fig(fig)
+
+
+def play_obstacle_path(
+    trajectory: list[tuple[float, float]],
+    obstacles: list[tuple[float, float, float]] | None = None,
+    vision_range: float | None = 3.0,
+    delay: float = 0.10,
+    room_size: float = 10.0,
+    goal_zone: tuple[float, float, float, float] = (8.5, 10.0, 8.5, 10.0),
+    title: str = "Play from Start",
+    stride: int = 5,
+):
+    """Animate a Room 5 trajectory with obstacles + vision circle."""
+    import time
+
+    if not trajectory:
+        st.warning("Empty trajectory.")
+        return
+    placeholder = st.empty()
+    status = st.empty()
+    indices = list(range(0, len(trajectory), max(1, stride)))
+    if indices[-1] != len(trajectory) - 1:
+        indices.append(len(trajectory) - 1)
+    for i in indices:
+        with placeholder.container():
+            fig, ax = plt.subplots(figsize=MAP_FIGSIZE)
+            _draw_obstacle_scene(
+                ax,
+                room_size=room_size,
+                goal_zone=goal_zone,
+                obstacles=obstacles,
+                vision_range=vision_range,
+                agent_xy=trajectory[i],
+                trajectory=trajectory[: i + 1],
+                title=f"{title} — step {i}/{len(trajectory) - 1}",
+            )
+            fig.tight_layout()
+            _show_fig(fig)
+        status.caption(f"Position ({trajectory[i][0]:.2f}, {trajectory[i][1]:.2f})")
+        if delay > 0:
+            time.sleep(delay)
+    status.success(f"Finished ({len(trajectory) - 1} points).")

@@ -203,7 +203,7 @@ ROOM_CARDS = [
     ("room2", "02", "SARSA", "home_r2"),
     ("room3", "03", "Q-Learning", "home_r3"),
     ("room4", "04", "Continuous FA", "home_r4"),
-    ("room5", "05", "Obstacles (optional)", "home_r5"),
+    ("room5", "05", "Obstacles & Vision", "home_r5"),
 ]
 
 

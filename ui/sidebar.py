@@ -40,14 +40,13 @@ def room1_sidebar(key_prefix: str = "room1") -> dict:
     st.sidebar.markdown("### Algorithm")
     method = st.sidebar.selectbox(
         "DP method",
-        ["value_iteration", "policy_iteration"],
-        format_func=lambda m: "Value Iteration" if m == "value_iteration" else "Policy Iteration",
+        ["policy_iteration", "value_iteration"],
+        format_func=lambda m: "Policy Iteration" if m == "policy_iteration" else "Value Iteration",
         key=_key(key_prefix, "method"),
         help=(
             "Assignment: Dynamic Programming with a known model. "
-            "Value Iteration (default): one synchronous Bellman backup per iteration "
-            "(class style — value spreads one ring from the goal each step). "
-            "Policy Iteration: evaluate → improve until stable."
+            "Policy Iteration (default): evaluate fixed π until δ < θ, then improve. "
+            "Value Iteration: synchronous Bellman optimality backups."
         ),
     )
     max_iterations = st.sidebar.slider(
@@ -68,7 +67,7 @@ def room1_sidebar(key_prefix: str = "room1") -> dict:
         value=100.0,
         step=5.0,
         key=_key(key_prefix, "goal_reward"),
-        help="Bonus when exiting with the key.",
+        help="Bonus when reaching the exit.",
     )
 
     max_steps = st.sidebar.number_input(
@@ -389,10 +388,13 @@ def fa_sidebar(
 
 
 def room5_sidebar(key_prefix: str = "room5") -> tuple[FAConfig, int, float, dict]:
+    """Room 5 — continuous FA + obstacles (0.5 m) + vision range control."""
     config, episodes, play = fa_sidebar(
         key_prefix=key_prefix,
-        title="Room 5 — FA + Vision",
-        default_episodes=300,
+        title="Room 5 — Obstacles & Vision",
+        default_episodes=500,
+        default_alpha=0.1,
+        default_epsilon_decay=0.992,
     )
     st.sidebar.markdown("### Observation")
     vision_range = st.sidebar.slider(
