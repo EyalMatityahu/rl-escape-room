@@ -282,7 +282,6 @@ elif page == "room2":
         default_gamma=0.95,
         default_epsilon_end=0.01,
         default_epsilon_decay=0.998,
-        default_potential_shaping=True,
         default_exploring_starts=False,
         show_benny_training_options=True,
     )

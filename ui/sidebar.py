@@ -106,7 +106,6 @@ def tabular_sidebar(
     default_gamma: float = 0.99,
     default_epsilon_end: float = 0.05,
     default_epsilon_decay: float = 0.995,
-    default_potential_shaping: bool = False,
     default_exploring_starts: bool = False,
     show_benny_training_options: bool = False,
 ) -> tuple[TabularConfig, int, dict]:
@@ -175,18 +174,6 @@ def tabular_sidebar(
             key=_key(key_prefix, "enemy_penalty"),
             help="Cost when the patrol enemy catches the agent (ends the episode).",
         )
-    potential_shaping = default_potential_shaping
-    if show_benny_training_options:
-        potential_shaping = st.sidebar.checkbox(
-            "Potential-based goal shaping",
-            value=default_potential_shaping,
-            key=_key(key_prefix, "potential_shaping"),
-            help=(
-                "Train with r' = r + γ Φ(s') − Φ(s), Φ = −Manhattan-to-goal "
-                "(0 on terminals). Same method as Benny's trainer."
-            ),
-        )
-
     st.sidebar.markdown("### Algorithm / Run Setup")
     episodes = st.sidebar.slider(
         "Episodes",
@@ -276,7 +263,7 @@ def tabular_sidebar(
         "trap_penalty": float(trap_penalty),
         "max_steps": int(max_steps),
         "play_delay": float(play_delay),
-        "potential_shaping": bool(potential_shaping),
+        "potential_shaping": False,
         "exploring_starts": bool(exploring_starts),
     }
     if enemy_penalty is not None:

@@ -88,7 +88,7 @@ Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`h
 |------|--------|
 | **States** | Non-wall cell index |
 | **Actions** | 4 directions |
-| **Rewards** | Step `0`, goal `+15`, trap penalty `10`. Optional potential-based goal shaping: \(r' = r + \gamma\Phi(s') - \Phi(s)\), \(\Phi = -\)Manhattan-to-goal |
+| **Rewards** | Step `0`, goal `+15`, trap penalty `10` (raw rewards only — no potential shaping) |
 | **Dynamics** | Slip `0.30` → intended `0.70` |
 | **Update** | \(Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma Q(s',a') - Q(s,a)]\) |
 | **UI** | Randomize · Train · reward/steps/ε curves · value table · Play from Start · episode replay |
@@ -101,7 +101,6 @@ Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`h
 | γ | `0.95` |
 | ε | `1.0 → 0.01`, decay `0.998` |
 | Episodes | `1000` |
-| Potential shaping | On |
 | Exploring starts | Off |
 
 ---

@@ -11,7 +11,7 @@ def render_sarsa_guide() -> None:
         """
 **Assignment:** unknown environment model → learn with **SARSA** (not Dynamic Programming).
 
-**Goal:** reach the exit **G**. Prefer faster escapes (step reward and/or discount + shaping).
+**Goal:** reach the exit **G**. Prefer faster escapes (via discount γ; step reward is 0 by default).
 Avoid the trap marked **X**. Cells marked **~** are slippery — you may slide sideways.
 
 **Map symbols:**
@@ -27,7 +27,7 @@ Avoid the trap marked **X**. Cells marked **~** are slippery — you may slide s
 2. It plays many **episodes** (optionally from random starts).
 3. After each move it updates Q with the class / Benny SARSA equation:
    \(Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma Q(s',a') - Q(s,a)]\)
-4. Optional **potential shaping** trains on \(r' = r + \gamma\Phi(s') - \Phi(s)\).
+4. Training uses **raw** rewards only (no potential shaping).
 5. **ε-greedy:** sometimes explore randomly, sometimes pick the best known action.
 
 **What to do:** set sidebar params → press **Train Agent** → read value table / visit counts / graphs → Play from Start.
@@ -43,7 +43,6 @@ Avoid the trap marked **X**. Cells marked **~** are slippery — you may slide s
 | **Step reward** | Per-step reward (0 like Benny, or negative for shorter paths). |
 | **Goal reward** | Bonus for reaching **G**. |
 | **Trap penalty** | Extra cost if you hit **X** (episode ends). |
-| **Potential-based goal shaping** | Benny method: denser training signal toward the goal. |
 | **Episodes** | How many practice runs during training. |
 | **Learning rate α** | How strongly each experience updates Q. |
 | **Epsilon start / end / decay** | Exploration schedule: start random → gradually exploit. |
