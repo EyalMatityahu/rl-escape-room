@@ -31,7 +31,13 @@ streamlit run app.py
 2. Open [https://share.streamlit.io](https://share.streamlit.io).
 3. New app → select the repo and branch `main`.
 4. Main file path: `app.py`.
-5. Deploy (first boot can take several minutes while dependencies install).
+5. **Important — Python version:** in **Advanced settings**, set Python to **3.12** (not 3.13/3.14). Cloud often defaults to a newer Python that hangs forever on “Your app is in the oven”.
+6. Deploy. First boot can take a few minutes.
+
+If it stays stuck after reboot:
+- Open **Manage app → Settings → Advanced** and confirm Python **3.12**
+- Delete the app and create it again from the same repo (forces a clean environment)
+- Check **Manage app → Logs** for red pip/install errors
 
 Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`handler` export; Streamlit does not provide one.
 
