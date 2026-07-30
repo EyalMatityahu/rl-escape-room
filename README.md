@@ -1,22 +1,45 @@
 # RL Escape Room
 
-Final project for a Reinforcement Learning course (Benny Bornfeld): an escape-room game where an agent progresses through rooms of rising difficulty. Each room uses a different RL algorithm. Faster escape yields higher return (via discount / shaping).
+Final project for a Reinforcement Learning course (Benny Bornfeld / תשפ״ו):
+an escape-room game where an agent progresses through rooms of **rising difficulty**.
+Each room uses a **different RL algorithm** and a **different task**. A single terminal
+goal state lets the agent exit the room; **faster escape yields higher return**
+(via discount γ, step cost, and/or shaping).
 
-**Stack:** Python · Streamlit · NumPy · Matplotlib / Plotly  
+**Team:** Amit Cohen · Adi Vaknin · Eyal Matityahu
 
-**Live app:** deploy with Streamlit Community Cloud (not Vercel — this is a Streamlit app, not a serverless function).
+**Stack:** Python · Streamlit · NumPy · Matplotlib / Plotly
+
+**Repository:** https://github.com/EyalMatityahu/rl-escape-room
+
+**Live app:** Streamlit Community Cloud (deploy from `main` — see below).  
+Do **not** use Vercel; this is a Streamlit app, not a serverless function.
+
+---
 
 ## Assignment checklist
 
-| Requirement | Status |
-|-------------|--------|
-| 4 required rooms (DP, SARSA, Q-Learning, continuous FA) | Yes |
-| Optional Room 5 (obstacles + vision) | Yes |
-| Streamlit UI with hyperparameter controls | Yes |
-| Learning graphs | Yes (Rooms 2–5) |
-| Episode / path replay (“Play from Start”, stage replays) | Yes |
-| GitHub + README (states, rewards, hyperparameters) | This file |
-| Deployable Streamlit app | `streamlit run app.py` / Streamlit Cloud |
+Mapped to the course brief:
+
+| Requirement | Status | Where |
+|-------------|--------|--------|
+| ≥ 4 rooms, each with a different algorithm + task | Yes (5 rooms) | `app.py` |
+| Faster escape → higher return | Yes | γ / step penalty / shaping |
+| Rooms 1–3 on a 10×10 grid | Yes | `environments/grid_env.py` |
+| Room 1: known model → **Dynamic Programming** + slippery cells | Yes | Room 1 |
+| Room 2: unknown model → **SARSA** + slippery cells | Yes | Room 2 |
+| Room 3: unknown model → **Q-Learning** | Yes | Room 3 (+ enemy, teleports, traps) |
+| Room 4: continuous `(x,y,vx,vy)`, 10×10 m, `dt=0.02`, `vx,vy∈{-1,0,1}` | Yes | Room 4 |
+| Room 5 (optional): obstacles width 0.5 m, dynamic count/position, controllable observation range, random-room eval | Yes | Room 5 |
+| Sidebar control of algorithm / training hyperparameters | Yes | `ui/sidebar.py` |
+| Learning / exploration graphs | Yes | Rooms 2–5 |
+| Replay individual episodes / stages after training | Yes | Play from Start, stage / episode replay |
+| Rising difficulty (enemies, traps, teleports, continuous, partial obs) | Yes | Rooms 1 → 5 |
+| Python + Streamlit UI | Yes | `app.py` |
+| GitHub + README (states, rewards, best hyperparameters) | Yes | This file |
+| Publish on Streamlit Cloud | Deploy from `main` | See Deploy section |
+
+---
 
 ## Run locally
 
@@ -25,49 +48,53 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+Windows helpers: `setup.bat` then `run.bat`.
+
+---
+
 ## Deploy to Streamlit Cloud
 
 1. Push this repository to GitHub (`main`).
 2. Open [https://share.streamlit.io](https://share.streamlit.io).
 3. New app → select the repo and branch `main`.
 4. Main file path: `app.py`.
-5. **Important — Python version:** in **Advanced settings**, set Python to **3.12** (not 3.13/3.14). Cloud often defaults to a newer Python that hangs forever on “Your app is in the oven”.
+5. **Advanced settings → Python version: 3.12** (not 3.13/3.14).
 6. Deploy. First boot can take a few minutes.
 
-If it stays stuck after reboot:
-- Open **Manage app → Settings → Advanced** and confirm Python **3.12**
-- Delete the app and create it again from the same repo (forces a clean environment)
-- Check **Manage app → Logs** for red pip/install errors
+If it stays stuck:
+- Confirm Python **3.12** under Manage app → Settings → Advanced
+- Delete and recreate the app (clean environment)
+- Check Manage app → Logs for install errors
 
-Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`handler` export; Streamlit does not provide one.
+---
 
 ## Room overview
 
-| Room | Algorithm | State | Actions | Notes |
-|------|-----------|-------|---------|--------|
-| 1 | Dynamic Programming | agent position on 10×10 grid | 4 directions | Known model; slippery cells; **no key** |
+| Room | Algorithm | State / observation | Actions | Notes |
+|------|-----------|---------------------|---------|--------|
+| 1 | Dynamic Programming | agent position on 10×10 grid | 4 directions | Known model; slippery cells |
 | 2 | SARSA | non-wall cell index | 4 directions | Unknown model; traps + ice |
-| 3 | Q-Learning | `(position, enemy_phase)` | 4 directions | Teleports + fixed adjacent patrol |
+| 3 | Q-Learning | `(position, enemy_phase)` | 4 directions | Teleports + fixed patrol enemy |
 | 4 | Linear FA Q-Learning + tile coding | `(x, y, vx, vy)` continuous | 9 velocity pairs | `dt = 0.02` s |
-| 5 | Same FA + obstacles | `(x, y, vx, vy, dx, dy, count)` | 9 velocity pairs | Dynamic obstacles, limited vision |
+| 5 | Same FA family | `(x, y, vx, vy, dx, dy, count)` | 9 velocity pairs | Dynamic obstacles + limited vision |
 
 ---
 
 ## Room 1 — Dynamic Programming
 
-**Goal:** reach the exit on a known 10×10 grid with slippery (`S`) cells.
+**Goal:** reach exit `G` on a known 10×10 grid with slippery (`S`) cells.
 
 | Item | Detail |
 |------|--------|
-| **States** | Agent position on non-wall cells only (no key / no `has_key` flag) |
+| **States** | Agent position on non-wall cells |
 | **Actions** | Up, Right, Down, Left |
-| **Rewards** | Step `0`, goal `+100` (default). Faster paths win through discount **γ** |
-| **Dynamics** | Slippery cells: slip prob `0.20` → intended move `0.80`; remainder split left/right. Leaving the board or hitting `#` stays in place |
+| **Rewards** | Step `0`, goal `+100`. Faster paths win through discount **γ** |
+| **Dynamics** | Slip prob `0.20` → intended move `0.80`; remainder split left/right. Leaving the board or hitting `#` stays in place |
 | **Termination** | Goal or max steps |
-| **Algorithms** | **Policy Iteration** (default): synchronous policy evaluation of a fixed π (no max), then greedy improvement. **Value Iteration**: synchronous Bellman optimality backups (value spreads one ring per iteration) |
-| **UI** | Randomize map · Solve · mean-V chart · V heatmap + arrows · final path · optional explore-by-iteration (`Iteration X.Y` = outer PE · PE sweep) |
+| **Algorithms** | **Policy Iteration** (default): synchronous policy evaluation of a fixed π, then greedy improvement. **Value Iteration**: synchronous Bellman optimality backups |
+| **UI** | Randomize map · Solve · mean-V chart · V heatmap + arrows · final path · explore-by-iteration |
 
-### Best / default hyperparameters (Room 1)
+### Best / default hyperparameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -88,12 +115,12 @@ Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`h
 |------|--------|
 | **States** | Non-wall cell index |
 | **Actions** | 4 directions |
-| **Rewards** | Step `0`, goal `+15`, trap penalty `10` (raw rewards only — no potential shaping) |
+| **Rewards** | Step `0`, goal `+15`, trap penalty `10` (**raw rewards only** — no potential shaping) |
 | **Dynamics** | Slip `0.30` → intended `0.70` |
-| **Update** | \(Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma Q(s',a') - Q(s,a)]\) |
-| **UI** | Randomize · Train · reward/steps/ε curves · value table · Play from Start · episode replay |
+| **Update** | \(Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma Q(s',a') - Q(s,a)]\) (on-policy) |
+| **UI** | Randomize · Train · reward / steps / ε curves · value table · Play from Start · episode replay |
 
-### Best / default hyperparameters (Room 2)
+### Best / default hyperparameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -107,18 +134,19 @@ Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`h
 
 ## Room 3 — Q-Learning
 
-**Goal:** harder maze with teleports (`1↔2`) and a **fixed adjacent-cell patrol** enemy. State includes patrol phase so the problem stays Markov for tabular Q-Learning.
+**Goal:** harder maze with teleports (`1↔2`) and a **fixed adjacent-cell patrol** enemy.
+State includes patrol phase so the problem stays Markov for tabular Q-Learning.
 
 | Item | Detail |
 |------|--------|
 | **States** | `(position, enemy_phase)` |
 | **Actions** | 4 directions |
 | **Rewards** | Step `-0.2`, goal `+20`, trap `12`, enemy collision `12` |
-| **Dynamics** | Slip `0.40` → intended `0.60`; enemy advances one adjacent cell on its patrol after each agent move |
-| **Update** | \(Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma \max_{a'} Q(s',a') - Q(s,a)]\) |
+| **Dynamics** | Slip `0.40` → intended `0.60`; enemy advances one adjacent cell after each agent move |
+| **Update** | \(Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma \max_{a'} Q(s',a') - Q(s,a)]\) (off-policy) |
 | **UI** | Randomize · Train · learning curves · Q heatmap + policy · Play from Start · episode replay |
 
-### Best / default hyperparameters (Room 3)
+### Best / default hyperparameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -137,12 +165,12 @@ Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`h
 | Item | Detail |
 |------|--------|
 | **States** | `(x, y, vx, vy)` with `x,y ∈ [0,10]`, `vx,vy ∈ {-1,0,1}` |
-| **Actions** | 9 discrete velocity pairs, applied every `dt = 0.02` s |
+| **Actions** | 9 discrete velocity pairs, every `dt = 0.02` s |
 | **Rewards** | `-0.05` / step, `+15` in goal zone; potential-based shaping toward the goal during training |
-| **Method** | Linear FA Q-Learning with **tile coding** |
-| **UI** | Train · reward / steps / ε graphs · EARLY → MID → LATE greedy paths · Play from Start (path shown after tap) |
+| **Method** | Linear FA Q-Learning with **tile coding**: \(Q(s,a) \approx w_a^\top \phi(s)\) |
+| **UI** | Train · reward / steps / ε graphs · EARLY → MID → LATE greedy paths · Play from Start |
 
-### Best / default hyperparameters (Room 4)
+### Best / default hyperparameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -157,18 +185,18 @@ Do **not** deploy this project on Vercel — Vercel expects a WSGI/ASGI `app`/`h
 
 ## Room 5 — Obstacles & Vision (optional / creative)
 
-**Goal:** Room 4 dynamics plus dynamic obstacles and limited vision (partial observability).
+**Goal:** Room 4 dynamics plus **dynamic obstacles** and **limited vision** (partial observability).
 
 | Item | Detail |
 |------|--------|
-| **States** | `(x, y, vx, vy, dx_n, dy_n, count_n)` — nearest visible obstacle offsets and visible count, **normalized** for tile coding |
+| **Observation** | `(x, y, vx, vy, dx_n, dy_n, count_n)` — nearest **visible** obstacle offsets + visible count (normalized for tile coding) |
 | **Obstacles** | Width `0.5` m; count and positions resampled each episode (corridor kept clear so a path exists) |
-| **Vision** | Sidebar control: only obstacles within `vision_range` meters are observed |
+| **Vision** | Sidebar **Observation / vision range**: only obstacles within that distance (center-to-center) are observed |
 | **Collisions** | Soft bounce + penalty (default collision penalty `3`) so learning can continue toward the goal |
-| **Evaluation** | After training: evaluate on newly sampled random rooms with visible paths |
+| **Evaluation** | After training: **Evaluate on random rooms** — newly sampled layouts test generalization |
 | **UI** | Same FA UX as Room 4 + vision slider + random-room eval |
 
-### Best / default hyperparameters (Room 5)
+### Best / default hyperparameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -185,17 +213,20 @@ Training keeps a **best greedy checkpoint** for LATE / Play (late updates can ov
 
 ## Defense cheat sheet
 
-- **DP (Room 1):** full model `P(s'|s,a)` + Bellman; no learning from samples.
+- **DP (Room 1):** full model `P(s'|s,a)` + Bellman; planning, not sample learning.
 - **SARSA:** on-policy — bootstraps from the next action actually taken.
 - **Q-Learning:** off-policy — bootstraps from `max` over next actions.
 - **FA (Rooms 4–5):** tile coding → sparse binary features; \(Q(s,a) \approx w_a^\top \phi(s)\).
-- **Room 5:** partial observability handled by putting visible obstacle features into the state.
+- **Observation:** what the agent *sees* each step. In Room 5 this is partial — obstacles outside vision range are hidden.
+- **Room 5 evaluation:** random unseen layouts test whether the policy generalizes.
+
+---
 
 ## Project structure
 
 ```
 app.py                 # Streamlit entry point
-environments/          # Room 1–5 environments
+environments/          # Rooms 1–5 environments
 algorithms/            # DP, SARSA, Q-Learning, tile-coded FA
 training/              # Train / solve loops, metrics, assets I/O
 ui/                    # Theme, sidebars, plots, replay
@@ -212,5 +243,5 @@ python -m pytest tests -q
 ## Notes
 
 - Solved policies and training logs are written under `assets/` when you Solve / Train in the UI.
-- Room 1 no longer uses a key; state is position only (assignment did not require a key).
+- Room 1 does not use a key; state is position only.
 - Prefer Streamlit Cloud for hosting; see Deploy section above.

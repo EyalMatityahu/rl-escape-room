@@ -1,5 +1,7 @@
 # Defense Notes
 
+**Team:** Amit Cohen · Adi Vaknin · Eyal Matityahu
+
 ## 2-minute demo flow
 
 1. Home: brand + enter Room 1.

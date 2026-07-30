@@ -83,29 +83,25 @@ def go_to(page_id: str) -> None:
 
 page = st.session_state.page
 
+# One style block on every page, so navigating home → room replaces the rule instead
+# of leaving a stale `display: none` behind that permanently hid the sidebar.
+_sidebar_display = "none" if page == "home" else "flex"
+st.markdown(
+    f"""
+    <style>
+    [data-testid="stSidebar"] {{display: {_sidebar_display} !important;}}
+    [data-testid="stSidebarCollapsedControl"] {{display: {_sidebar_display} !important;}}
+    section.main > div {{max-width: 1100px; margin: 0 auto;}}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 # Keep layout stable: always touch the sidebar; hide it only on home.
 if page == "home":
-    st.markdown(
-        """
-        <style>
-        [data-testid="stSidebar"] {display: none !important;}
-        [data-testid="stSidebarCollapsedControl"] {display: none !important;}
-        section.main > div {max-width: 1100px; margin: 0 auto;}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
     with st.sidebar:
         st.empty()
 else:
-    st.markdown(
-        """
-        <style>
-        section.main > div {max-width: 1100px; margin: 0 auto;}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
     st.sidebar.title("Navigation")
     if st.sidebar.button("← Home", use_container_width=True, key="nav_home"):
         go_home()
@@ -338,6 +334,7 @@ elif page == "room2":
                 np.array(result["q_table"], dtype=float),
                 np.array(result["policy"], dtype=int),
                 title="SARSA — max Q(s,a) + greedy policy",
+                value_upper_bound=float(env.config.goal_bonus),
             )
 
             st.markdown("### Play from Start")

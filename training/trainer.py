@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Callable
@@ -10,7 +11,7 @@ import numpy as np
 from algorithms.dynamic_programming import policy_iteration, value_iteration
 from algorithms.function_approx import FAConfig, LinearFAQLearner
 from algorithms.tabular_rl import QLearningAgent, SARSAAgent, TabularConfig
-from environments.grid_env import GridEnv
+from environments.grid_env import ACTION_NAMES, GridEnv
 from environments.room4_continuous import ContinuousEnv
 from environments.room5_obstacles import ObstacleEnv
 from training.metrics import TrainingMetrics
@@ -18,6 +19,11 @@ from training.metrics import TrainingMetrics
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+logger = logging.getLogger(__name__)
+
+# Cap on stored goal-transition debug records so payloads stay small.
+GOAL_DEBUG_LIMIT = 20
 
 
 def save_json(path: Path, payload: dict) -> None:
@@ -130,6 +136,7 @@ def train_tabular(
     config: TabularConfig,
     progress_callback: Callable[[int, TrainingMetrics], None] | None = None,
     env_overrides: dict | None = None,
+    debug_goal_transitions: bool = False,
 ) -> dict:
     if env_overrides:
         if "slippery_prob" in env_overrides:
@@ -157,6 +164,7 @@ def train_tabular(
     metrics = TrainingMetrics()
     episode_log: list[dict] = []
     replay_episodes: list[dict] = []
+    goal_debug: list[dict] = []
 
     for episode in range(episodes):
         ep_t0 = time.perf_counter()
@@ -187,11 +195,35 @@ def train_tabular(
                     if potential_shaping
                     else raw_r
                 )
-                if result.done:
-                    next_action = action
-                else:
-                    next_action = agent.select_action(next_state, env=env)
+                # Terminal transitions have no next action and no bootstrap term.
+                next_action = None if result.done else agent.select_action(next_state, env=env)
+                log_this = (
+                    debug_goal_transitions
+                    and bool(result.info.get("success"))
+                    and len(goal_debug) < GOAL_DEBUG_LIMIT
+                )
+                q_before = float(agent.q_table[state, action]) if log_this else 0.0
                 agent.update(state, action, train_r, next_state, next_action, result.done)
+                if log_this:
+                    td_target = agent.td_target(train_r, next_state, next_action, result.done)
+                    record = {
+                        "episode": episode + 1,
+                        "state": list(prev_pos),
+                        "action": ACTION_NAMES[action],
+                        "next_state": list(env.agent_pos),
+                        "base_step_reward": -float(env.config.step_penalty),
+                        "terminal_reward": float(env.config.goal_bonus),
+                        "final_reward": raw_r,
+                        "train_reward": float(train_r),
+                        "done": True,
+                        "bootstrap": 0.0,
+                        "td_target": float(td_target),
+                        "td_error": float(td_target - q_before),
+                        "q_before": q_before,
+                        "q_after": float(agent.q_table[state, action]),
+                    }
+                    goal_debug.append(record)
+                    logger.debug("goal transition: %s", record)
                 state, action = next_state, next_action
                 done = result.done
         else:
@@ -279,12 +311,14 @@ def train_tabular(
         "algorithm": algorithm,
         "potential_shaping": potential_shaping,
         "exploring_starts": exploring_starts,
+        "goal_debug": goal_debug,
         "env": {
             "slippery_prob": env.config.slippery_prob,
             "step_penalty": env.config.step_penalty,
             "goal_bonus": env.config.goal_bonus,
             "trap_penalty": env.config.trap_penalty,
             "max_steps": env.config.max_steps,
+            "exclusive_terminal_reward": env.config.exclusive_terminal_reward,
         },
     }
     room_name = "room2" if algorithm == "sarsa" else "room3"

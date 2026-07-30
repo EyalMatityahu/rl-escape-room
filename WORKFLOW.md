@@ -1,5 +1,7 @@
 # Easy Daily Workflow
 
+**Team:** Amit Cohen · Adi Vaknin · Eyal Matityahu
+
 ## Run the app (every time)
 
 ### First time only

@@ -41,6 +41,9 @@ class GridConfig:
     enemy_period: int = 4
     # If True: enemy takes 1 random adjacent step after every agent move.
     enemy_random_walk: bool = False
+    # If True: a terminal reward replaces the step reward instead of stacking on it,
+    # so entering the goal returns exactly goal_bonus.
+    exclusive_terminal_reward: bool = False
 
 
 class GridEnv(BaseEnv):
@@ -244,6 +247,15 @@ class GridEnv(BaseEnv):
 
   def _cell_reward(self, pos: tuple[int, int], done: bool) -> float:
       cell = self.grid[pos]
+      if self.config.exclusive_terminal_reward:
+          if done and pos == self.goal_pos:
+              return float(self.config.goal_bonus)
+          if cell == CellType.TRAP:
+              return -float(self.config.trap_penalty)
+          if self._hit_enemy(pos):
+              return -float(self.config.enemy_penalty)
+          return -float(self.config.step_penalty)
+
       reward = -self.config.step_penalty
       if cell == CellType.TRAP:
           reward -= self.config.trap_penalty

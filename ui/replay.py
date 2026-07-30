@@ -307,8 +307,14 @@ def render_q_heatmap(
     q_table: np.ndarray,
     policy: np.ndarray,
     title: str = "Q-values (max over actions) + greedy policy",
+    value_upper_bound: float | None = None,
 ):
-    """Benny-style result view: max_a Q(s,a) + arrows; terminals show cell rewards."""
+    """Benny-style result view: max_a Q(s,a) + arrows; terminals show cell rewards.
+
+    Pass `value_upper_bound` when every non-terminal reward is non-positive and the
+    goal is terminal: no learned value may then exceed the goal reward, so anything
+    above it points at reward stacking or a bad terminal bootstrap.
+    """
     q = np.asarray(q_table, dtype=float)
     pol = np.asarray(policy, dtype=int)
     values = np.zeros(env.n_states, dtype=float)
@@ -327,6 +333,9 @@ def render_q_heatmap(
         values = np.max(q, axis=1)
         grid_policy = pol.copy()
 
+    if value_upper_bound is not None:
+        _warn_if_values_exceed_bound(env, values, float(value_upper_bound))
+
     # Benny display convention: goal / trap cells show terminal rewards, no arrows
     for idx, pos in enumerate(env.valid_states):
         if pos == env.goal_pos:
@@ -337,6 +346,30 @@ def render_q_heatmap(
             grid_policy[idx] = -1
 
     render_policy_heatmap(env, values, grid_policy, title=title)
+
+
+def _warn_if_values_exceed_bound(
+    env: GridEnv,
+    values: np.ndarray,
+    bound: float,
+    tolerance: float = 1e-6,
+) -> None:
+    worst_pos: tuple[int, int] | None = None
+    worst_value = bound
+    for idx, pos in enumerate(env.valid_states):
+        if pos == env.goal_pos or env.grid[pos] == CellType.TRAP:
+            continue
+        value = float(values[idx])
+        if value > bound + tolerance and value > worst_value:
+            worst_pos, worst_value = pos, value
+    if worst_pos is None:
+        return
+    st.warning(
+        f"Diagnostic: max Q = {worst_value:.4f} at cell {worst_pos} exceeds the valid "
+        f"upper bound {bound:.4f}. With non-positive step rewards and a terminal goal, "
+        "no learned value should pass the goal reward — check for stacked terminal "
+        "rewards or a bootstrap on the terminal transition."
+    )
 
 
 def render_visit_counts(env: GridEnv, visit_counts: np.ndarray, title: str = "Visit counts"):

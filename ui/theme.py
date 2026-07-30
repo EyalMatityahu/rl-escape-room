@@ -139,6 +139,16 @@ div.stButton > button[kind="primary"]:hover {
   letter-spacing: 0.01em;
 }
 
+.home-team {
+  font-family: "Outfit", sans-serif;
+  font-weight: 400;
+  font-size: 0.9rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7ec8d4;
+  margin: 0.55rem 0 0;
+}
+
 .home-rule {
   width: 72px;
   height: 3px;
@@ -188,6 +198,7 @@ def render_home_hero() -> None:
         <div class="home-hero">
           <p class="home-brand">RL Escape Room</p>
           <p class="home-tagline">Five rooms. Five algorithms.</p>
+          <p class="home-team">Amit Cohen · Adi Vaknin · Eyal Matityahu</p>
           <hr class="home-rule" />
         </div>
         <div class="room-panel">

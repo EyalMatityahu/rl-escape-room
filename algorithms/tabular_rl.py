@@ -45,10 +45,33 @@ class _BaseTabularAgent:
 
 
 class SARSAAgent(_BaseTabularAgent):
-    def update(self, state: int, action: int, reward: float, next_state: int, next_action: int, done: bool) -> None:
-        target = reward
-        if not done:
-            target += self.config.gamma * self.q_table[next_state, next_action]
+    def td_target(
+        self,
+        reward: float,
+        next_state: int,
+        next_action: int | None,
+        done: bool,
+    ) -> float:
+        """On-policy target: r + γ Q(s', a'), using the action actually chosen next.
+
+        Terminal transitions carry no bootstrap term, so `next_action` may be None.
+        """
+        if done:
+            return float(reward)
+        if next_action is None:
+            raise ValueError("next_action is required for a non-terminal SARSA update")
+        return float(reward) + self.config.gamma * float(self.q_table[next_state, next_action])
+
+    def update(
+        self,
+        state: int,
+        action: int,
+        reward: float,
+        next_state: int,
+        next_action: int | None,
+        done: bool,
+    ) -> None:
+        target = self.td_target(reward, next_state, next_action, done)
         self.q_table[state, action] += self.config.alpha * (target - self.q_table[state, action])
 
 

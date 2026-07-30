@@ -130,5 +130,6 @@ def create_room2(layout: list[str] | None = None) -> GridEnv:
         trap_penalty=10.0,
         slippery_prob=0.70,
         max_steps=200,
+        exclusive_terminal_reward=True,
     )
     return GridEnv(config)
