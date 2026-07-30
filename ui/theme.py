@@ -75,10 +75,17 @@ p, label, .stMarkdown, .stCaption, .stText {
 [data-testid="stSidebar"] {
   background: linear-gradient(180deg, #0d1620 0%, #101c27 100%);
   border-right: 1px solid rgba(125, 185, 198, 0.15);
+  display: flex !important;
+  visibility: visible !important;
 }
 
 [data-testid="stSidebar"] * {
   color: #d7e4ea !important;
+}
+
+/* Keep Navigation usable; do not let Streamlit collapse hide the left rail. */
+section[data-testid="stSidebar"] > div:first-child {
+  width: 16rem !important;
 }
 
 div.stButton > button {

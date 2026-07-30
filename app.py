@@ -83,30 +83,46 @@ def go_to(page_id: str) -> None:
 
 page = st.session_state.page
 
-# One style block on every page, so navigating home → room replaces the rule instead
-# of leaving a stale `display: none` behind that permanently hid the sidebar.
-_sidebar_display = "none" if page == "home" else "flex"
+# Always keep the left sidebar visible (home + every room). Never hide it with CSS —
+# stale `display: none` after home→room navigation was permanently removing Navigation.
 st.markdown(
-    f"""
+    """
     <style>
-    [data-testid="stSidebar"] {{display: {_sidebar_display} !important;}}
-    [data-testid="stSidebarCollapsedControl"] {{display: {_sidebar_display} !important;}}
-    section.main > div {{max-width: 1100px; margin: 0 auto;}}
+    section.main > div {max-width: 1100px; margin: 0 auto;}
+    [data-testid="stSidebar"] {
+      display: flex !important;
+      visibility: visible !important;
+      transform: none !important;
+      min-width: 16rem;
+    }
+    [data-testid="stSidebar"][aria-expanded="false"] {
+      display: flex !important;
+      transform: none !important;
+    }
+    [data-testid="stSidebarCollapsedControl"] {
+      display: none !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# Keep layout stable: always touch the sidebar; hide it only on home.
-if page == "home":
-    with st.sidebar:
-        st.empty()
-else:
-    st.sidebar.title("Navigation")
-    if st.sidebar.button("← Home", use_container_width=True, key="nav_home"):
-        go_home()
+# Global left navigation — always present.
+st.sidebar.title("Navigation")
+if st.sidebar.button("Home", use_container_width=True, key="nav_home", type="primary" if page == "home" else "secondary"):
+    go_home()
+for room_id, room_label in ROOM_PAGES.items():
+    short = room_label.split("—")[0].strip()
+    if st.sidebar.button(
+        short,
+        use_container_width=True,
+        key=f"nav_{room_id}",
+        type="primary" if page == room_id else "secondary",
+    ):
+        go_to(room_id)
+if page != "home":
     st.sidebar.markdown(f"**{ROOM_PAGES.get(page, '')}**")
-    st.sidebar.markdown("---")
+st.sidebar.markdown("---")
 
 if "room1_result" not in st.session_state:
     st.session_state.room1_result = None
